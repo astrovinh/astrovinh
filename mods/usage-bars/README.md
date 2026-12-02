@@ -11,7 +11,7 @@ Bars and rings turn amber at 60% and red at 85%. A dotted ring means that machin
 On the desktop the band shows W, All and C M D. The terminal band shows Week, the dollars and the CPU, Mem and Disk text.
 
 On desktop, click the CPU, Mem or Disk pill to look at cleanup choices. On macOS, a separate button runs the action. Other systems keep the read-only view.
-The desktop band stays on one line at any width: the bar shrinks first, then the dollar figure goes, then the machine rings. W and the C, M and D readings always show.
+The desktop band stays on one line at any width: the bar shrinks first, then the dollar figure goes, then C, M and D. Down to 32 columns it still shows W with its percentage and all the machine circles on one row; below that, W alone.
 
 ## Use it
 
@@ -24,7 +24,7 @@ The band above the prompt draws on the terminal and desktop surfaces only.
 
 ## Machines
 
-Press **All** to see every machine's CPU, memory and disk side by side, and when each last reported. Each machine is set up in its own `machines.local.json` beside the mod. Git ignores that file, so each machine keeps its own copy:
+Press **All** to see every machine side by side, and when each last reported. CPU and memory bars are colored by what is using them (Xcode, Node, Claude and Codex, Simulator, other), with a legend. Disk shows the space left, in amber under 60 GB and red under 15 GB. Linux machines report CPU use averaged over each process's lifetime, so their colors lean toward long-running programs. Each machine is set up in its own `machines.local.json` beside the mod. Git ignores that file, so each machine keeps its own copy:
 
     {
       "name": "21",
@@ -40,12 +40,13 @@ Press **All** to see every machine's CPU, memory and disk side by side, and when
 - `inbox`: a folder whose subfolders are the outboxes. The mod reads `*/machine-load/*.json` one level down.
 - `ssh`: machines to ask directly every 30 seconds, for example ones that don't run Claude. The mod runs `ssh -o BatchMode=yes <host>` with a fixed read-only command, so it needs key login. The machine can be macOS or Linux.
 
-Without the file, the band shows no machine rings. Readings only travel as numbers: no process names, paths or files.
+Without the file, the band shows no machine rings. Readings only travel as numbers: a share per kind, never process names, paths or files.
 
 ## Cleanup
 
 Opening a pill only reads sizes and lists. Nothing is removed or quit by rendering, polling or a timer.
 
+- Disk also totals what your work takes in the background (projects, backups, tools, simulators, other drives) and keeps the result for the next open. Backups and old worktrees are listed for you to look at; Show opens the folder in Finder, and nothing there is removed by the mod. Only the cache list below can be cleaned.
 - Disk lists a small set of caches, logs older than 14 days and owned temporary files older than 3 days. Tick the rows you want, then press Clean up.
 - Old worktrees and old simulators have separate sections. Select one item, then press its removal button twice to confirm.
 - CPU and Mem show up to six app groups. Press Quit, then Sure? within five seconds to send SIGTERM. Refresh reads the list again.

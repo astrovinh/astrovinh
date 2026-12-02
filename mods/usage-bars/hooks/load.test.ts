@@ -1,6 +1,6 @@
 import { test, expect } from 'claude-code/testing'
 import { categorize, parseTop, scaled } from './load'
-import { parseCard, parseRemote } from './machines'
+import { parseCard, parseRemote, REMOTE } from './machines'
 
 test('L1 each process lands in the kind its program names, and paths like .claude never count', () => {
   const cases: [string, string][] = [
@@ -43,4 +43,11 @@ test('L3 a card carries its shares across the synced folder, and an old card wit
   const l = parseRemote('PC', linux, 9)
   expect(l.top!.cpu.node).toBe(50)
   expect(l.top!.mem.node).toBe(50)
+})
+
+test('L4 the ssh script asks for the process list on a Mac and on Linux, trimmed to what is worth listing', () => {
+  expect((REMOTE.match(/echo @top;/g) ?? []).length).toBe(2)
+  expect((REMOTE.match(/echo @cores;/g) ?? []).length).toBe(2)
+  expect(REMOTE).toContain('echo @memsize; sysctl -n hw.memsize;')
+  expect(REMOTE).toContain("cut -c1-120 | awk '$1>=0.2||$2>=20000'")
 })
