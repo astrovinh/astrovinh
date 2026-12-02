@@ -22,7 +22,10 @@ export function cleanupActions(io: Host, publish: (view: View) => Promise<void>)
   }
   const load = async (token: number, message = '') => {
     const c = await clock()
-    const items = view.panel === 'disk' ? await scanDisk(io, c) : []
+    // The disk list fills in as each scanner finishes; the real reason for a failed one goes to the local log.
+    const items = view.panel === 'disk'
+      ? await scanDisk(io, c, async part => { if (token === epoch) await put({ ...view, items: part }) }, e => void io.log?.(String((e as Error)?.stack ?? e)).catch(() => {}))
+      : []
     const gs = view.panel === 'cpu' || view.panel === 'mem' ? await scanGroups(io, c, view.panel) : []
     if (token !== epoch) return
     await put({ ...view, phase: 'ready', items, groups: gs, selected: items.filter(i => i.kind === 'cache').slice(0,6).map(i => i.id), armed: null, until: 0, message })

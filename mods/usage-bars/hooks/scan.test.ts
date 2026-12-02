@@ -121,3 +121,49 @@ test('S1 empty scanners return no actions and truncated data fails closed', asyn
   try { await scanSimulators(f.io, ctx) } catch { failed = true }
   expect(failed).toBe(true)
 })
+test('S1 a worktree too big to walk is kept and listed, and never aborts the scan', async () => {
+  const f = fixture(); f.put(HOME); f.put(`${HOME}/repo`); f.put(`${HOME}/repo/.git`)
+  f.lists.set(HOME, ['repo']); f.put('/old')
+  const names = Array.from({ length: 20_500 }, (_, i) => `f${i}`)
+  for (const n of names) f.put(`/old/${n}`, 1, 'file')
+  f.lists.set('/old', names)
+  const items = await scanWorktrees(f.io, ctx)
+  expect(items).toHaveLength(1)
+  expect(items[0]!.eligible).toBe(false)
+  expect(items[0]!.bytes).toBe(0)
+})
+test('S1 installed dependencies count as one entry, so a big node_modules does not hide an old worktree', async () => {
+  const f = fixture(); f.put(HOME); f.put(`${HOME}/repo`); f.put(`${HOME}/repo/.git`)
+  f.lists.set(HOME, ['repo']); f.put('/old'); f.put('/old/src', 1, 'file'); f.put('/old/node_modules')
+  const deps = Array.from({ length: 25_000 }, (_, i) => `d${i}`)
+  for (const n of deps) f.put(`/old/node_modules/${n}`, 1, 'file')
+  f.lists.set('/old', ['src', 'node_modules']); f.lists.set('/old/node_modules', deps)
+  const items = await scanWorktrees(f.io, ctx)
+  expect(items[0]!.eligible).toBe(true)
+  expect(items[0]!.bytes).toBe(1000 * 1024)
+  // The dependency folder's own date still counts: an install yesterday keeps the worktree.
+  f.put('/old/node_modules', ctx.now)
+  expect((await scanWorktrees(f.io, ctx))[0]!.eligible).toBe(false)
+})
+test('S1 one cache that cannot be sized is left out and the others still list', async () => {
+  const f = fixture(); f.put(`${HOME}/Library/Caches/pip`); f.put(`${HOME}/Library/Caches/Yarn`)
+  const run = f.io.run
+  f.io.run = async (argv, init) => { if (argv[0] === 'du' && argv.includes(`${HOME}/Library/Caches/Yarn`)) throw new Error('timed out'); return run(argv, init) }
+  const items = await scanCaches(f.io, ctx)
+  expect(items.map(i => i.name)).toEqual(['pip cache'])
+})
+test('S1 the disk list arrives scanner by scanner, and one scanner failing keeps the rest', async () => {
+  const f = fixture(); f.put(`${HOME}/Library/Caches/pip`)
+  const run = f.io.run
+  f.io.run = async (argv, init) => { if (argv[0] === 'xcrun') throw new Error('no Xcode tools'); return run(argv, init) }
+  const heard: number[] = []; const reasons: string[] = []
+  const items = await scanDisk(f.io, ctx, part => { heard.push(part.length) }, e => reasons.push(String(e)))
+  expect(items.map(i => i.name)).toEqual(['pip cache'])
+  expect(heard.length).toBe(2)
+  expect(reasons).toHaveLength(1)
+  f.io.run = async () => { throw new Error('all down') }
+  f.io.fs.stat = async () => { throw new Error('EIO') }
+  let failed = false
+  try { await scanDisk(f.io, ctx) } catch { failed = true }
+  expect(failed).toBe(true)
+})
