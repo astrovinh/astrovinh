@@ -401,6 +401,33 @@ test('the All drawer lists each machine with its bars and when it last reported'
   expect(card.source).toMatch(/viewBox="0 0 /)
 })
 
+test('the All drawer colors each bar by what uses it and shows the disk as space left', () => {
+  const now = 1_000_000
+  const top = { cpu: { xcode: 40, node: 20, claude: 0, sim: 0, other: 5 }, mem: { xcode: 10, node: 10, claude: 10, sim: 0, other: 10 } }
+  const rows = [
+    { name: '26', cpu: 70, memory: 40, disk: 80, diskFreeGb: 316, top, at: now },
+    { name: 'PC', cpu: 20, memory: 30, disk: 95, diskFreeGb: 9.4, at: now },
+    { name: 'M2', cpu: 10, memory: 10, disk: 85, diskFreeGb: 42, at: now },
+    { name: 'M4', cpu: 10, memory: 10, disk: 10, at: now }
+  ]
+  const card = bars.machinesSvg(rows, now, 1.15, 600, 90_000)
+  expect(card.alt).toBe('26 CPU 70% (Xcode 43%, Node 22%), memory 40% (Xcode 10%, Node 10%), disk 316 GB free; PC CPU 20%, memory 30%, disk 9.4 GB free, low; M2 CPU 10%, memory 10%, disk 42 GB free, tight; M4 CPU 10%, memory 10%, disk 10%')
+  expect(card.source).toContain('>316 GB free</text>')
+  expect(card.source).toContain('>9.4 GB free low</text>')
+  expect(card.source).toContain('>42 GB free tight</text>')
+  // Free space is colored red under 15 GB and amber under 60 GB; plenty stays plain.
+  expect(card.source).toMatch(/fill="#f7768e">9\.4 GB free low/)
+  expect(card.source).toMatch(/fill="#e0af68">42 GB free tight/)
+  expect(card.source).toMatch(/fill="#8b8b8b">316 GB free/)
+  // Bars use the kind colors, and a legend names only the kinds on show.
+  for (const c of ['#6aa8ff', '#9ccf6a', '#8a8f98']) expect(card.source).toContain(`fill="${c}"`)
+  for (const n of ['Xcode', 'Node', 'Other']) expect(card.source).toContain(`>${n}</text>`)
+  expect(card.source).not.toContain('>Simulator</text>')
+  // A machine with no breakdown keeps its single severity bar, and no card draws wider than the drawer.
+  expect(card.source).toContain('fill="#9ece6a"')
+  expect(card.width).toBe(600)
+})
+
 test('a narrow session keeps Week, its percentage and all five circles on one row', () => {
   const band = bandSvg({ ...input, week: { percentUsed: 87 }, machines: rings }, 32)
   expect(band.layout.machines).toBe(5)

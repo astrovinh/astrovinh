@@ -293,6 +293,8 @@ function limitGroup(i: number, label: string, r: Reading | undefined, barW: numb
 import type { MachineRow, Spend, System } from '../types'
 export type { MachineRow }
 import { ring } from './system'
+import { KINDS, KIND_NAME, LOAD_COLOR, scaled } from './load'
+import type { Kind, Shares } from './load'
 
 /** One ring per machine: how busy it is now, or off when its last reading is too old. */
 export type MachineRing = { name: string; load: number | null; off: boolean }
@@ -453,7 +455,16 @@ export function ago(ms: number): string {
 }
 
 
-/** The All drawer: each machine on one line with its CPU, memory and disk bars and when it last reported. */
+/** Disk is shown as the space left: red under 15 GB, amber under 60 GB. */
+export function diskLevel(freeGb: number): 'low' | 'tight' | 'ok' {
+  return freeGb < 15 ? 'low' : freeGb < 60 ? 'tight' : 'ok'
+}
+export function freeText(gb: number): string {
+  return gb >= 1000 ? `${(gb / 1000).toFixed(1)} TB free` : gb >= 10 ? `${Math.round(gb)} GB free` : `${gb.toFixed(1)} GB free`
+}
+const DISK_COLOR = { low: '#f7768e', tight: '#e0af68', ok: INK }
+
+/** The All drawer: each machine on one line with CPU and memory bars colored by what uses them, the disk as space left, and when it last reported. */
 export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxWidth: number, stale: number): Card {
   const width = maxWidth / scale
   const nameW = 64
@@ -464,24 +475,66 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
   const top = PAD + 14
   const parts: string[] = [`<line x1="${PAD}" y1="1" x2="${width - PAD}" y2="1" stroke="${TRACK}"/>`]
   cols.forEach((c, i) => parts.push(`<text x="${PAD + nameW + i * colW}" y="${top}" font-size="11" fill="${FAINT}">${c}</text>`))
+  const seenKinds = new Set<Kind>()
+  const isOff = (r: MachineRow) => r.at === null || now - r.at > stale
+  /** One bar: a track, then the colored shares drawn longest first so each rounded end sits on the one before. */
+  const bar = (x: number, y: number, w: number, v: number | null, shares: Shares | undefined) => {
+    parts.push(`<rect x="${x}" y="${y + 3}" width="${w}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${TRACK}"/>`)
+    if (v === null || v <= 0) return
+    const segs = shares ? scaled(shares, v) : []
+    if (!segs.length) {
+      parts.push(`<rect x="${x}" y="${y + 3}" width="${Math.max(BAR_H, (w * v) / 100)}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${severityColor(v)}"/>`)
+      return
+    }
+    let end = 0
+    const ends = segs.map(g => { end += g.pct; return { kind: g.kind, end } })
+    for (const g of ends.reverse()) {
+      seenKinds.add(g.kind)
+      parts.push(`<rect x="${x}" y="${y + 3}" width="${Math.max(BAR_H, (w * g.end) / 100)}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${LOAD_COLOR[g.kind]}"/>`)
+    }
+  }
   rows.forEach((r, j) => {
     const y = top + 10 + j * rowH
-    const off = r.at === null || now - r.at > stale
-    parts.push(`<text x="${PAD}" y="${y + 9}" font-size="12" fill="${off ? FAINT : INK}">${esc(r.name)}</text>`)
-    ;[r.cpu, r.memory, r.disk].forEach((v, i) => {
+    const off = isOff(r)
+    parts.push(`<text x="${PAD}" y="${y + 9}" text-anchor="start" font-size="12" fill="${off ? FAINT : INK}">${esc(r.name)}</text>`)
+    ;[{ v: r.cpu, s: r.top?.cpu }, { v: r.memory, s: r.top?.mem }].forEach(({ v, s }, i) => {
       const x = PAD + nameW + i * colW
-      const w = colW - 12
-      parts.push(`<rect x="${x}" y="${y + 3}" width="${w}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${TRACK}"/>`)
-      if (!off && v !== null && v > 0) parts.push(`<rect x="${x}" y="${y + 3}" width="${Math.max(BAR_H, (w * v) / 100)}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${severityColor(v)}"/>`)
+      const w = colW - 38
+      bar(x, y, w, off ? null : v, s)
+      if (!off && v !== null) parts.push(`<text x="${x + w + 5}" y="${y + 8}" font-size="10" fill="${FAINT}">${Math.round(v)}%</text>`)
     })
+    const dx = PAD + nameW + 2 * colW
+    if (!off && r.diskFreeGb != null) {
+      const level = diskLevel(r.diskFreeGb)
+      parts.push(`<text x="${dx}" y="${y + 9}" font-size="11" fill="${DISK_COLOR[level]}">${freeText(r.diskFreeGb)}${level === 'ok' ? '' : ` ${level}`}</text>`)
+    } else {
+      // A card from an older version has the percent only: keep the plain bar for it.
+      const w = colW - 12
+      parts.push(`<rect x="${dx}" y="${y + 3}" width="${w}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${TRACK}"/>`)
+      if (!off && r.disk !== null && r.disk > 0) parts.push(`<rect x="${dx}" y="${y + 3}" width="${Math.max(BAR_H, (w * r.disk) / 100)}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${severityColor(r.disk)}"/>`)
+    }
     const seen = r.at === null ? 'no reading yet' : off ? `off, ${ago(now - r.at)}` : ago(now - r.at)
     parts.push(`<text x="${width - PAD}" y="${y + 9}" text-anchor="end" font-size="11" fill="${FAINT}">${seen}</text>`)
   })
-  const height = top + 10 + rows.length * rowH + PAD / 2
+  let height = top + 10 + rows.length * rowH + PAD / 2
+  if (seenKinds.size) {
+    let x = PAD
+    const y = height + 2
+    for (const k of KINDS.filter(k => seenKinds.has(k))) {
+      parts.push(`<circle cx="${x + 3}" cy="${y + 5}" r="3" fill="${LOAD_COLOR[k]}"/><text x="${x + 10}" y="${y + 9}" font-size="10" fill="${FAINT}">${KIND_NAME[k]}</text>`)
+      x += 10 + textWidth(KIND_NAME[k]) + 14
+    }
+    height = y + 16
+  }
+  const p = (n: number | null) => (n === null ? 'no reading' : `${Math.round(n)}%`)
+  const who = (v: number | null, s: Shares | undefined) => {
+    const top = v === null || !s ? [] : scaled(s, v).filter(g => g.pct >= 5).sort((a, b) => b.pct - a.pct).slice(0, 2)
+    return top.length ? ` (${top.map(g => `${KIND_NAME[g.kind]} ${Math.round(g.pct)}%`).join(', ')})` : ''
+  }
   const alt = rows.map(r => {
-    const off = r.at === null || now - r.at > stale
-    const p = (n: number | null) => (n === null ? 'no reading' : `${Math.round(n)}%`)
-    return off ? `${r.name} off` : `${r.name} CPU ${p(r.cpu)}, memory ${p(r.memory)}, disk ${p(r.disk)}`
+    if (isOff(r)) return `${r.name} off`
+    const disk = r.diskFreeGb != null ? `${freeText(r.diskFreeGb)}${diskLevel(r.diskFreeGb) === 'ok' ? '' : `, ${diskLevel(r.diskFreeGb)}`}` : p(r.disk)
+    return `${r.name} CPU ${p(r.cpu)}${who(r.cpu, r.top?.cpu)}, memory ${p(r.memory)}${who(r.memory, r.top?.mem)}, disk ${disk}`
   }).join('; ') || 'No machines yet'
   return { source: svgOpen(width, height, scale, 12) + parts.join('') + '</svg>', alt, width: maxWidth, height: height * scale }
 }
