@@ -2,3 +2,4 @@
 .probe.jsonl
 .debug/
 machines.local.json
+.cache/

@@ -8,6 +8,9 @@ const OTHER = 'rgba(139,139,139,0.55)'
 const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif"
 /** One colour per listed row, the same in the share bar and the row's dot. */
 export const LEGEND = ['#7F77DD', '#1D9E75', '#D85A30', '#D4537E', '#378ADD', '#BA7517']
+/** The Disk drawer's colour and plain name for each kind of place. */
+export const KIND_COLOR = { work: '#6aa8ff', tools: '#9ccf6a', sim: '#e8a95a', backup: '#b58cf0', worktree: '#b58cf0', cache: '#e86a8a' } as const
+export const KIND_LABEL = { work: 'Projects', tools: 'Claude and Codex', sim: 'Simulators', backup: 'Backups', worktree: 'Worktrees', cache: 'Caches' } as const
 /** The host measures the drawer in code-font cells; pictures are drawn in CSS px. */
 export const CELL_PX = 7
 export const SHARE_H = 56
@@ -39,14 +42,14 @@ function open(width: number, height: number): string {
  * The header: title, reading, and one bar split by the listed rows in their legend colours,
  * the rest of the reading in grey, and what is free as the track.
  */
-export function shareSvg(g: Gauge, shares: number[], width: number): string {
+export function shareSvg(g: Gauge, shares: number[], width: number, colors: readonly string[] = LEGEND): string {
   const w = Math.max(80, width)
   const barY = 40
   const used = Math.max(0, Math.min(1, (g.percent ?? 0) / 100))
   let x = 0
   const runs = shares.map((s, i) => {
     const run = Math.max(s > 0 ? 3 : 0, Math.round(w * Math.max(0, s)))
-    const r = run ? `<rect x="${x}" y="${barY}" width="${run}" height="8" fill="${LEGEND[i % LEGEND.length]}"/>` : ''
+    const r = run ? `<rect x="${x}" y="${barY}" width="${run}" height="8" fill="${colors[i % colors.length]}"/>` : ''
     x += run
     return r
   }).join('')
@@ -81,4 +84,20 @@ export function rowSvg(color: string | null, name: string, note: string, amount:
     `<text x="${w}" y="${cy + 4}" font-size="12" text-anchor="end" fill="${NAME}">${esc(amount)}</text>` +
     '</svg>'
   )
+}
+
+/** A colour key for the share bar: dots and names that wrap to the width, drawn as one picture. */
+export function legendSvg(entries: { color: string; label: string }[], width: number): { source: string; height: number } {
+  const w = Math.max(80, width)
+  const approx = (t: string) => t.length * 6.2 + 22
+  let x = 0; let y = 0
+  const parts = entries.map(e => {
+    const need = approx(e.label)
+    if (x && x + need > w) { x = 0; y += 18 }
+    const out = `<circle cx="${x + 4}" cy="${y + 9}" r="4" fill="${e.color}"/><text x="${x + 14}" y="${y + 13}" font-size="11" fill="${INK}">${esc(e.label)}</text>`
+    x += need
+    return out
+  }).join('')
+  const height = y + 20
+  return { source: open(w, height) + parts + '</svg>', height }
 }
