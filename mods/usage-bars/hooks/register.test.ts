@@ -328,11 +328,11 @@ function cleanupHost(on: On, platform = 'Darwin', extras = false) {
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? TEST_HOME : e.name === 'TMPDIR' ? '/private/tmp/plugin-test' : undefined }))
   on('session.cwd', () => ({ value: '/session' }))
   on('fs.stat', (_, e) => {
-    if (extras && [ `${TEST_HOME}/repo`, `${TEST_HOME}/repo/.git`, '/old-tree', `${TEST_HOME}/Library/Developer/CoreSimulator/Devices/${simId}/data`].includes(e.path)) return { value: stat(e.path) }
+    if (extras && [ `${TEST_HOME}/Projects/work`, `${TEST_HOME}/repo`, `${TEST_HOME}/repo/.git`, '/old-tree', `${TEST_HOME}/Library/Developer/CoreSimulator/Devices/${simId}/data`].includes(e.path)) return { value: stat(e.path) }
     if ([TEST_HOME, '/private/tmp/plugin-test', '/session'].includes(e.path) || [...live].some(n => e.path === `${TEST_HOME}/Library/Caches/${n}`)) return { value: stat(e.path) }
     return { value: { kind: 'other', size: 0, mtimeMs: 0, isLink: false } }
   })
-  on('fs.list', (_, e) => ({ value: extras && e.path === TEST_HOME ? [{ name: 'repo', ...stat(`${TEST_HOME}/repo`) }] : [] }))
+  on('fs.list', (_, e) => ({ value: extras && e.path === TEST_HOME ? [{ name: 'repo', ...stat(`${TEST_HOME}/repo`) }] : extras && e.path === `${TEST_HOME}/Projects` ? [{ name: 'work', ...stat(`${TEST_HOME}/Projects/work`) }] : [] }))
   const ps = () => `42 1 501 1800000 15 Sun Nov 8 12:00:00 2026 /Applications/Browser.app/Contents/MacOS/Browser\n43 1 501 1000000 1 Sun Nov 8 12:00:00 2026 Terminal\n99 1 501 1000 1 Sun Nov 8 12:00:00 2026 plugin-host`.replace(/\\n/g, '\n')
   on('process.run', (_, e) => {
     const a = [...e.argv]; calls.push(a)
@@ -458,5 +458,21 @@ test('non-macOS drawers keep readings and never scan or offer actions', async ($
     expect((await svgAlts(ui)).find(a => /^(CPU|Memory|Disk) /.test(a))).toContain('100% busy')
     expect(h.calls).toEqual([['uname', '-s']])
     expect(await ui.find({ key: 'usage-refresh' })).toBe(undefined)
+  } finally { await ui.unmount() }
+})
+
+test('U1 opening Disk scans usage once, then reuses the report for 15 minutes; nothing is removed', async ($, on) => {
+  const h = cleanupHost(on, 'Darwin', true)
+  const ui = await mountCleanup($)
+  try {
+    await ui.press({ key: 'usage-disk' }); await ui.redraw()
+    for (let i = 0; i < 20 && (h.state.usage as any)?.scanning !== false; i++) await ui.redraw()
+    expect((h.state.usage as any)?.scanning).toBe(false)
+    const first = h.calls.filter(a => a[0] === 'du' && a.includes('-d')).length
+    expect(first).toBeGreaterThan(0)
+    await ui.press({ key: 'usage-disk' }); await ui.redraw()
+    await ui.press({ key: 'usage-disk' }); await ui.redraw()
+    expect(h.calls.filter(a => a[0] === 'du' && a.includes('-d')).length).toBe(first)
+    expect(actions(h.calls)).toHaveLength(0)
   } finally { await ui.unmount() }
 })

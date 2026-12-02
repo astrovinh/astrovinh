@@ -9,10 +9,11 @@ import type { Ledger } from './ledger'
 import { parseCpu, parseDisk, parseMemory } from './system'
 import { cleanupActions, initialView } from './actions'
 import { drawerView } from './drawer'
+import { scanUsage } from './usage'
 import { gaugeFor } from './gauge'
 import { askOverSsh, CARD_DIR, parseConfig, readCards, roster, STALE_MS } from './machines'
 import type { Card, MachinesConfig } from './machines'
-import type { MachineRow } from '../types'
+import type { MachineRow, Usage } from '../types'
 
 const segments = atom({ plugin: 'usage-bars', key: 'segments' } as const, [] as Segment[])
 const window_ = atom({ plugin: 'usage-bars', key: 'window' } as const, 0)
@@ -25,6 +26,7 @@ const weekOpen = atom({ plugin: 'usage-bars', key: 'weekOpen' } as const, false)
 const machines = atom({ plugin: 'usage-bars', key: 'machines' } as const, [] as MachineRow[])
 const machinesOpen = atom({ plugin: 'usage-bars', key: 'machinesOpen' } as const, false)
 
+const usageReport = atom({ plugin: 'usage-bars', key: 'usage' } as const, null as Usage | null)
 const cleanupView = atom({ plugin: 'usage-bars', key: 'cleanupView' } as const, initialView())
 
 const SYSTEM_MS = 10_000
@@ -134,6 +136,52 @@ async function tally($: any, total: number) {
   await update($, spend, () => totals(ledgers, total, now))
 }
 
+// What the work takes is totalled in the background (minutes on a big drive), kept in .cache for the next open.
+const USAGE_FILE = '.cache/usage.json'
+const USAGE_FRESH_MS = 15 * 60_000
+let scanningUsage = false
+
+function parseUsage(text: string | undefined): Usage | null {
+  try {
+    const u = JSON.parse(text ?? '')
+    return u && Array.isArray(u.places) && Array.isArray(u.decide) && Array.isArray(u.volumes) && typeof u.at === 'number' ? { ...u, scanning: false } : null
+  } catch {
+    return null
+  }
+}
+
+/** Starts the scan when the Disk drawer opens and the last report is missing or old; one at a time. */
+async function startUsage($: any) {
+  if (scanningUsage) return
+  const now = await $.clock.now()
+  let last = await read($, usageReport)
+  if (!last) {
+    last = parseUsage(await $.fs.read(`${$.plugin.root}/${USAGE_FILE}`).catch(() => undefined))
+    if (last) await update($, usageReport, () => last)
+  }
+  if (last && now - last.at < USAGE_FRESH_MS) return
+  scanningUsage = true
+  try {
+    const home = await $.env.get('HOME')
+    if (!home) return
+    const io = { run: (argv: string[], init?: { timeoutMs: number }) => $.process.run(argv, init), fs: { stat: (p: string, o: { resolve: boolean }) => $.fs.stat(p, o), list: (p: string) => $.fs.list(p) } }
+    const done = await scanUsage(io, home, () => $.clock.now(), async u => { await update($, usageReport, () => u) })
+    await update($, usageReport, () => done)
+    await $.fs.write(`${$.plugin.root}/${USAGE_FILE}`, JSON.stringify(done)).catch(() => {})
+  } catch (err) {
+    await $.fs.write(`${$.plugin.root}/.debug/usage-error.txt`, `${String(err)}\n`).catch(() => {})
+  } finally {
+    scanningUsage = false
+  }
+}
+
+/** Shows a scanned folder in Finder. View only: nothing is opened or removed, and only paths from the last report are accepted. */
+async function showInFinder($: any, path: string) {
+  const known = (await read($, usageReport))
+  const ok = known && [...known.places, ...known.decide].some(p => p.path === path)
+  if (ok) await $.process.run(['open', '-R', path], { timeoutMs: 5000 }).catch(() => {})
+}
+
 let actions: ReturnType<typeof cleanupActions> | null = null
 const controls = ($: any) => actions ??= cleanupActions({
   run: (argv, init) => $.process.run(argv, init), fs: { stat: (path, options) => $.fs.stat(path, options), list: path => $.fs.list(path) },
@@ -200,6 +248,7 @@ export const register: Register = on => {
         await update($, machinesOpen, () => false)
         if (await read($, openPanel) === panel) return closeDrawer($)
         await update($, openPanel, () => panel)
+        if (panel === 'disk') void startUsage($).catch(() => {})
         await controls($).open(panel)
       }
       // The band picture cut into windows, with each pressable label a native button in the row between them.
@@ -229,7 +278,7 @@ export const register: Register = on => {
               </Box>
             )
           })()}
-          {!opened ? null : drawerView({ Box, Text, Button, Svg }, gaugeFor((await read($, openPanel))!, sys!), await read($, cleanupView) ?? initialView(), controls($), () => closeDrawer($), band.width - 2 * bandInset(band.layout))}
+          {!opened ? null : drawerView({ Box, Text, Button, Svg }, gaugeFor((await read($, openPanel))!, sys!), await read($, cleanupView) ?? initialView(), controls($), () => closeDrawer($), band.width - 2 * bandInset(band.layout), { usage: await read($, usageReport), now, show: path => void showInFinder($, path).catch(() => {}) })}
         </Box>
       )
     }
