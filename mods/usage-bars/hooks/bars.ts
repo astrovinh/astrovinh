@@ -471,10 +471,12 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
   const seenW = 74
   const cols = ['CPU', 'Memory', 'Disk']
   const colW = Math.max(30, (width - PAD * 2 - nameW - seenW) / 3)
-  const rowH = 22
-  const top = PAD + 14
+  // Narrow drawers stack each machine in three lines: name and time, the two bars, then the disk.
+  const compact = width < 400
+  const rowH = compact ? 56 : 22
+  const top = compact ? PAD - 2 : PAD + 14
   const parts: string[] = [`<line x1="${PAD}" y1="1" x2="${width - PAD}" y2="1" stroke="${TRACK}"/>`]
-  cols.forEach((c, i) => parts.push(`<text x="${PAD + nameW + i * colW}" y="${top}" font-size="11" fill="${FAINT}">${c}</text>`))
+  if (!compact) cols.forEach((c, i) => parts.push(`<text x="${PAD + nameW + i * colW}" y="${top}" font-size="11" fill="${FAINT}">${c}</text>`))
   const seenKinds = new Set<Kind>()
   const isOff = (r: MachineRow) => r.at === null || now - r.at > stale
   /** One bar: a track, then the colored shares drawn longest first so each rounded end sits on the one before. */
@@ -497,34 +499,43 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
     const y = top + 10 + j * rowH
     const off = isOff(r)
     parts.push(`<text x="${PAD}" y="${y + 9}" text-anchor="start" font-size="12" fill="${off ? FAINT : INK}">${esc(r.name)}</text>`)
-    ;[{ v: r.cpu, s: r.top?.cpu }, { v: r.memory, s: r.top?.mem }].forEach(({ v, s }, i) => {
-      const x = PAD + nameW + i * colW
-      const w = colW - 38
-      bar(x, y, w, off ? null : v, s)
-      if (!off && v !== null) parts.push(`<text x="${x + w + 5}" y="${y + 8}" font-size="10" fill="${FAINT}">${Math.round(v)}%</text>`)
+    const half = (width - PAD * 2 - 12) / 2
+    ;[{ v: r.cpu, s: r.top?.cpu, label: 'CPU' }, { v: r.memory, s: r.top?.mem, label: 'Mem' }].forEach(({ v, s, label }, i) => {
+      const x = compact ? PAD + i * (half + 12) + 26 : PAD + nameW + i * colW
+      const w = compact ? half - 26 - 30 : colW - 38
+      const by = compact ? y + 16 : y
+      if (compact) parts.push(`<text x="${x - 26}" y="${by + 9}" font-size="10" fill="${FAINT}">${label}</text>`)
+      bar(x, by, w, off ? null : v, s)
+      if (!off && v !== null) parts.push(`<text x="${x + w + 5}" y="${by + 8}" font-size="10" fill="${FAINT}">${Math.round(v)}%</text>`)
     })
-    const dx = PAD + nameW + 2 * colW
+    const dx = compact ? PAD : PAD + nameW + 2 * colW
+    const dy = compact ? y + 34 : y
     if (!off && r.diskFreeGb != null) {
       const level = diskLevel(r.diskFreeGb)
-      parts.push(`<text x="${dx}" y="${y + 9}" font-size="11" fill="${DISK_COLOR[level]}">${freeText(r.diskFreeGb)}${level === 'ok' ? '' : ` ${level}`}</text>`)
-    } else {
+      parts.push(`<text x="${dx}" y="${dy + 9}" font-size="11" fill="${DISK_COLOR[level]}">${freeText(r.diskFreeGb)}${level === 'ok' ? '' : ` ${level}`}</text>`)
+    } else if (!off) {
       // A card from an older version has the percent only: keep the plain bar for it.
       const w = colW - 12
-      parts.push(`<rect x="${dx}" y="${y + 3}" width="${w}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${TRACK}"/>`)
-      if (!off && r.disk !== null && r.disk > 0) parts.push(`<rect x="${dx}" y="${y + 3}" width="${Math.max(BAR_H, (w * r.disk) / 100)}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${severityColor(r.disk)}"/>`)
+      parts.push(`<rect x="${dx}" y="${dy + 3}" width="${w}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${TRACK}"/>`)
+      if (!off && r.disk !== null && r.disk > 0) parts.push(`<rect x="${dx}" y="${dy + 3}" width="${Math.max(BAR_H, (w * r.disk) / 100)}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${severityColor(r.disk)}"/>`)
     }
     const seen = r.at === null ? 'no reading yet' : off ? `off, ${ago(now - r.at)}` : ago(now - r.at)
     parts.push(`<text x="${width - PAD}" y="${y + 9}" text-anchor="end" font-size="11" fill="${FAINT}">${seen}</text>`)
   })
   let height = top + 10 + rows.length * rowH + PAD / 2
   if (seenKinds.size) {
+    // The legend wraps to a new line rather than run past the right edge.
     let x = PAD
-    const y = height + 2
+    let line = 0
+    const y0 = height + 2
     for (const k of KINDS.filter(k => seenKinds.has(k))) {
+      const w = 10 + textWidth(KIND_NAME[k])
+      if (x + w > width - PAD && x > PAD) { x = PAD; line += 1 }
+      const y = y0 + line * 14
       parts.push(`<circle cx="${x + 3}" cy="${y + 5}" r="3" fill="${LOAD_COLOR[k]}"/><text x="${x + 10}" y="${y + 9}" font-size="10" fill="${FAINT}">${KIND_NAME[k]}</text>`)
-      x += 10 + textWidth(KIND_NAME[k]) + 14
+      x += w + 14
     }
-    height = y + 16
+    height = y0 + line * 14 + 16
   }
   const p = (n: number | null) => (n === null ? 'no reading' : `${Math.round(n)}%`)
   const who = (v: number | null, s: Shares | undefined) => {

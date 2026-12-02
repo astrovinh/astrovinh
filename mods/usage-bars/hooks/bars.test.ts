@@ -1,6 +1,6 @@
 import { test, expect } from 'claude-code/testing'
 import * as bars from './bars'
-import { allocate, bandSvg, contextCells, desktopLayout, detailSvg, layoutWidth, limitCells, pillHits, terminalLayout, untilReset, usd, weekHover } from './bars'
+import { allocate, textWidth, bandSvg, contextCells, desktopLayout, detailSvg, layoutWidth, limitCells, pillHits, terminalLayout, untilReset, usd, weekHover } from './bars'
 import type { TerminalLayout } from './bars'
 
 const full: TerminalLayout = { bar: 10, labels: 'long', gap: 3, spend: true, system: true, panels: ['week'], bars: true }
@@ -447,4 +447,36 @@ test('a narrow session keeps Week, its percentage and all five circles on one ro
   const narrower = bandSvg({ ...input, week: { percentUsed: 87 }, machines: rings }, 31)
   expect(narrower.layout.machines).toBe(0)
   expect(narrower.source).toContain('>87%</text>')
+})
+
+test('the All drawer stacks each machine in a narrow drawer so nothing overlaps', () => {
+  const now = 1_000_000
+  const top = { cpu: { xcode: 40, node: 20, claude: 0, sim: 0, other: 5 }, mem: { xcode: 10, node: 10, claude: 10, sim: 0, other: 10 } }
+  const rows = [{ name: '26', cpu: 70, memory: 40, disk: 80, diskFreeGb: 9.4, top, at: now }, { name: 'PC', cpu: 20, memory: 30, disk: 50, diskFreeGb: 316, at: now - 7_200_000 }]
+  const card = bars.machinesSvg(rows, now, 1.15, 250, 90_000)
+  const css = 250 / 1.15
+  // Every bar has room, every text starts inside the picture, and no two texts share a line and column band.
+  for (const m of card.source.matchAll(/<rect [^>]*width="(-?[\d.]+)"/g)) expect(Number(m[1])).toBeGreaterThan(0)
+  const texts = [...card.source.matchAll(/<text x="([\d.]+)" y="([\d.]+)"[^>]*>([^<]*)<\/text>/g)].map(m => ({ x: Number(m[1]), y: Number(m[2]), t: m[3]! }))
+  for (const t of texts) expect(t.x).toBeLessThan(css)
+  const byLine = new Map<number, typeof texts>()
+  for (const t of texts) byLine.set(t.y, [...(byLine.get(t.y) ?? []), t])
+  for (const line of byLine.values()) {
+    const sorted = [...line].sort((a, b) => a.x - b.x)
+    for (let i = 1; i < sorted.length; i++) {
+      if (sorted[i]!.t === 'now' || /ago$/.test(sorted[i]!.t)) continue
+      expect(sorted[i]!.x - sorted[i - 1]!.x, `${sorted[i - 1]!.t} | ${sorted[i]!.t}`).toBeGreaterThan(textWidth(sorted[i - 1]!.t) * 0.9)
+    }
+  }
+  expect(card.source).toContain('>9.4 GB free low</text>')
+})
+
+test('the All drawer legend wraps inside a narrow drawer', () => {
+  const now = 1_000_000
+  const s = { xcode: 10, node: 10, claude: 10, sim: 10, other: 10 }
+  const card = bars.machinesSvg([{ name: '26', cpu: 50, memory: 50, disk: 1, diskFreeGb: 100, top: { cpu: s, mem: s }, at: now }], now, 1.15, 250, 90_000)
+  const css = 250 / 1.15
+  for (const m of card.source.matchAll(/<circle cx="([\d.]+)"/g)) expect(Number(m[1])).toBeLessThan(css - 12)
+  const ys = new Set([...card.source.matchAll(/<circle cx="[\d.]+" cy="([\d.]+)"/g)].map(m => m[1]))
+  expect(ys.size).toBeGreaterThan(1)
 })
