@@ -2,6 +2,11 @@ export type Proc = { pid: number; ppid: number; uid: number; rss: number; cpu: n
 export type Group = { id: string; name: string; bytes: number; cpu: number; pids: number[]; processes: Proc[]; protected: boolean }
 export type Target = { path: string; real: string; age?: number; owned?: boolean }
 export type Item = { id: string; name: string; bytes: number; kind: 'cache' | 'worktree' | 'sim'; targets: Target[]; argv?: string[]; repo?: string; eligible: boolean }
+/** One folder the Disk drawer reports: its size, when its top folder last changed, and its biggest parts. `bytes` is null until it is totalled. */
+export type Place = { name: string; path: string; bytes: number | null; partial?: boolean; mtimeMs: number | null; tag: 'work' | 'backup' | 'worktree' | 'sim' | 'cache' | 'tools'; volume: string; parts: { name: string; bytes: number }[] }
+export type Volume = { name: string; usedGb: number; freeGb: number }
+/** The last Disk scan, kept for the next open. `decide` lists backups and worktrees that are shown, never removed. */
+export type Usage = { at: number; scanning: boolean; places: Place[]; decide: Place[]; volumes: Volume[] }
 export type View = { panel: 'cpu' | 'mem' | 'disk' | null; phase: 'looking' | 'ready' | 'readonly' | 'busy' | 'error'; items: Item[]; groups: Group[]; selected: string[]; armed: string | null; until: number; message: string }
 
 /** One machine's last reading for the All row and drawer; `at` is null until it has ever reported. */
@@ -33,6 +38,7 @@ declare module 'claude-code' {
       machines: MachineRow[]
       machinesOpen: boolean
       cleanupView: View
+      usage: Usage | null
     }
   }
 }

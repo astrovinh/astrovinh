@@ -164,11 +164,20 @@ const PILL_TEXT = PILL_R * 2 + 6
 const PILLS_W = GROUP_GAP + PILL_W * 3 + PILL_GAP * 2
 /** The machine rings: the same ring as a pill, after the native "All" label, with no percent. */
 const ALL_LABEL = 'All'
-const MACHINE_W = PILL_R * 2 + 2
 const MACHINE_GAP = 7
 const ALL_W = 22
-function machinesW(n: number): number {
-  return n ? ALL_W + n * MACHINE_W + (n - 1) * MACHINE_GAP : 0
+
+/**
+ * The band's measures in band units. The compact set squeezes the row (smaller circles, tighter gaps and
+ * padding) so Week with its percentage and all the machine circles still share one row on a narrow session.
+ */
+type Dims = { pad: number; labelW: number; pctGap: number; pctW: number; groupGap: number; ringR: number; ringGap: number; allW: number; barMin: number }
+const FULL: Dims = { pad: PAD, labelW: LABEL_W, pctGap: PCT_GAP, pctW: PCT_W, groupGap: GROUP_GAP, ringR: PILL_R, ringGap: MACHINE_GAP, allW: ALL_W, barMin: BAR_MIN }
+const COMPACT: Dims = { pad: 8, labelW: 16, pctGap: 4, pctW: 24, groupGap: 10, ringR: 6, ringGap: 3, allW: 18, barMin: 10 }
+const groupFixed = (d: Dims) => d.labelW + d.pctGap + d.pctW
+const ringW = (d: Dims) => d.ringR * 2 + 2
+function machinesW(n: number, d: Dims = FULL): number {
+  return n ? d.allW + n * ringW(d) + (n - 1) * d.ringGap : 0
 }
 
 export const BAND_W = PAD * 2 + (GROUP_FIXED + BAR_MAX) * 3 + GROUP_GAP * 4 + COST_W
@@ -179,8 +188,8 @@ export const BAND_SCALE = 1.15
 /** The widest the module grows on a wide session, in CSS px; it stays centred. */
 export const MODULE_MAX_PX = 1200
 /** The band's own side padding in CSS px; the drawer is inset by it so both share the same text edges. */
-export function bandInset(layout: { scale: number }): number {
-  return PAD * layout.scale
+export function bandInset(layout: { scale: number; dims?: { pad: number } }): number {
+  return (layout.dims?.pad ?? PAD) * layout.scale
 }
 
 /** Kept for callers that size cards with the band; the band no longer grows its text with the pane. */
@@ -200,11 +209,14 @@ type DesktopLayout = {
   /** How many machine rings fit, and where their "All" label starts, in band units. */
   machines: number
   machinesX: number
+  /** The measures this row is drawn with: full size, or compact on a narrow session. */
+  dims: Dims
 }
 
 /**
  * One line at any width: Week, then the machine rings, then the C M D pills. The bar shrinks first,
- * then dollars go, then the C M D pills, then the machine rings; W stays to the last. The band then
+ * then dollars go, then the C M D pills, then the rings squeeze into the compact size, and below that they
+ * go too; W and its percentage stay to the last. The band then
  * widens to the session (up to MODULE_MAX_PX), the pills at the right edge and the machine rings
  * centred in the room before them.
  */
@@ -213,28 +225,31 @@ export function desktopLayout(columns: number | undefined, spend = true, system 
   const available = columns === undefined ? Infinity : columns * 7 - 16
   const week = ['week'] as DesktopLayout['panels']
   const candidates = [
-    { panels: week, spend, machines, system },
-    { panels: week, spend: false, machines, system },
-    { panels: week, spend: false, machines, system: false },
-    { panels: week, spend: false, machines: 0, system: false }
+    { panels: week, spend, machines, system, d: FULL },
+    { panels: week, spend: false, machines, system, d: FULL },
+    { panels: week, spend: false, machines, system: false, d: FULL },
+    ...(machines ? [{ panels: week, spend: false, machines, system: false, d: COMPACT }] : []),
+    { panels: week, spend: false, machines: 0, system: false, d: FULL }
   ]
   for (const c of candidates) {
     const n = c.panels.length
+    const d = c.d
     const pills = c.system ? PILLS_W : 0
-    const fixed = PAD * 2 + n * GROUP_FIXED + (n - 1) * GROUP_GAP + (c.spend ? GROUP_GAP + COST_W : 0) + (c.machines ? GROUP_GAP + machinesW(c.machines) : 0)
+    const fixed = d.pad * 2 + n * groupFixed(d) + (n - 1) * d.groupGap + (c.spend ? d.groupGap + COST_W : 0) + (c.machines ? d.groupGap + machinesW(c.machines, d) : 0)
     const barW = Math.min(BAR_MAX, Math.floor((available / scale - pills - fixed) / n))
-    if (barW >= BAR_MIN) return widen({ ...c, barW, scale, width: (fixed + n * barW + pills) * scale, pillsX: 0, machinesX: 0 }, available)
+    if (barW >= d.barMin) return widen({ panels: c.panels, spend: c.spend, system: c.system, machines: c.machines, dims: d, barW, scale, width: (fixed + n * barW + pills) * scale, pillsX: 0, machinesX: 0 }, available)
   }
-  return { panels: [], spend: false, system: false, barW: BAR_MIN, scale, width: 0, pillsX: 0, machines: 0, machinesX: 0 }
+  return { panels: [], spend: false, system: false, barW: BAR_MIN, scale, width: 0, pillsX: 0, machines: 0, machinesX: 0, dims: FULL }
 }
 
 function widen(l: DesktopLayout, available: number): DesktopLayout {
   if (!l.width || !l.panels.length) return l
   const width = Math.max(l.width, Math.min(available, MODULE_MAX_PX))
-  const end = l.panels.length * (GROUP_FIXED + l.barW + GROUP_GAP) - GROUP_GAP + (l.spend ? GROUP_GAP + COST_W : 0)
-  const pillsX = l.system ? width / l.scale - PAD * 2 - (PILLS_W - GROUP_GAP) : width / l.scale - PAD * 2
-  const room = pillsX - end - GROUP_GAP * 2
-  return { ...l, width, pillsX: l.system ? pillsX : 0, machinesX: end + GROUP_GAP + Math.max(0, (room - machinesW(l.machines)) / 2) }
+  const d = l.dims
+  const end = l.panels.length * (groupFixed(d) + l.barW + d.groupGap) - d.groupGap + (l.spend ? d.groupGap + COST_W : 0)
+  const pillsX = l.system ? width / l.scale - d.pad * 2 - (PILLS_W - GROUP_GAP) : width / l.scale - d.pad * 2
+  const room = pillsX - end - d.groupGap * 2
+  return { ...l, width, pillsX: l.system ? pillsX : 0, machinesX: end + d.groupGap + Math.max(0, (room - machinesW(l.machines, d)) / 2) }
 }
 
 export function esc(s: string): string {
@@ -246,7 +261,7 @@ function tokens(n: number): string {
 }
 
 /** One label + bar + percent; `fills` are the bar's colored runs, in pixels from the left. */
-function group(i: number, label: string, fills: { width: number; color: string }[], pct: number | null, barW: number): string {
+function group(i: number, label: string, fills: { width: number; color: string }[], pct: number | null, barW: number, d: Dims = FULL): string {
   let x = 0
   const runs = fills
     .filter(f => f.width > 0)
@@ -258,21 +273,21 @@ function group(i: number, label: string, fills: { width: number; color: string }
     .join('')
 
   return (
-    `<g transform="translate(${i * (GROUP_FIXED + barW + GROUP_GAP)} 0)">` +
+    `<g transform="translate(${i * (groupFixed(d) + barW + d.groupGap)} 0)">` +
     `<text x="0" y="10.5" fill="${INK}">${label}</text>` +
-    `<g transform="translate(${LABEL_W} ${(H - BAR_H) / 2})">` +
+    `<g transform="translate(${d.labelW} ${(H - BAR_H) / 2})">` +
     `<clipPath id="c${i}"><rect width="${barW}" height="${BAR_H}" rx="${BAR_H / 2}"/></clipPath>` +
     `<rect width="${barW}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${TRACK}"/>` +
     `<g clip-path="url(#c${i})">${runs}</g></g>` +
-    `<text x="${LABEL_W + barW + PCT_GAP}" y="10.5" fill="${pct === null ? FAINT : INK}">${pct === null ? '\u2013' : `${Math.round(pct)}%`}</text>` +
+    `<text x="${d.labelW + barW + d.pctGap}" y="10.5" fill="${pct === null ? FAINT : INK}">${pct === null ? '\u2013' : `${Math.round(pct)}%`}</text>` +
     `</g>`
   )
 }
 
-function limitGroup(i: number, label: string, r: Reading | undefined, barW: number): string {
-  if (!r) return group(i, label, [], null, barW)
+function limitGroup(i: number, label: string, r: Reading | undefined, barW: number, d: Dims = FULL): string {
+  if (!r) return group(i, label, [], null, barW, d)
   const used = limitCells(r.percentUsed, barW)[0]!
-  return group(i, label, [{ width: used.width, color: used.color! }], r.percentUsed, barW)
+  return group(i, label, [{ width: used.width, color: used.color! }], r.percentUsed, barW, d)
 }
 
 import type { MachineRow, Spend, System } from '../types'
@@ -310,11 +325,12 @@ export function bandSvg(a: BandInput, columns?: number): { source: string; alt: 
   const height = BAND_H * layout.scale
   const baseWidth = width / layout.scale
   // Week's letter is the native button in the row at this spot (see bandParts), so the picture leaves it out.
-  const groups = layout.panels.map((_, i) => limitGroup(i, '', a.week, layout.barW)).join('')
+  const d = layout.dims
+  const groups = layout.panels.map((_, i) => limitGroup(i, '', a.week, layout.barW, d)).join('')
   const inner =
-    `<g transform="translate(${PAD} ${(BAND_H - H) / 2})">` + groups +
-    (!layout.spend || a.spend === null ? '' : `<text x="${layout.panels.length * (GROUP_FIXED + layout.barW + GROUP_GAP)}" y="10.5" fill="${INK}">${usd(a.spend.week)}</text>`) +
-    (layout.machines ? machinesMarkup(machines, layout.machinesX + ALL_W) : '') +
+    `<g transform="translate(${d.pad} ${(BAND_H - H) / 2})">` + groups +
+    (!layout.spend || a.spend === null ? '' : `<text x="${layout.panels.length * (groupFixed(d) + layout.barW + d.groupGap)}" y="10.5" fill="${INK}">${usd(a.spend.week)}</text>`) +
+    (layout.machines ? machinesMarkup(machines, layout.machinesX + d.allW, d) : '') +
     (layout.system ? pillsMarkup(a.system, layout.pillsX) : '') +
     `</g>`
   const source = svgOpen(baseWidth, BAND_H, layout.scale, 11) + inner + `</svg>`
@@ -337,8 +353,8 @@ export function bandParts(band: ReturnType<typeof bandSvg>, sys: System | null):
   const base = band.width / layout.scale
   const week = layout.panels.indexOf('week')
   const slots: { x: number; label: string; key: string; panel: Panel | 'week' | 'machines' }[] = [
-    ...(week < 0 ? [] : [{ x: PAD + week * (GROUP_FIXED + layout.barW + GROUP_GAP), label: 'W', key: 'usage-week', panel: 'week' as const }]),
-    ...(!layout.machines ? [] : [{ x: PAD + layout.machinesX, label: ALL_LABEL, key: 'usage-machines', panel: 'machines' as const }]),
+    ...(week < 0 ? [] : [{ x: layout.dims.pad + week * (groupFixed(layout.dims) + layout.barW + layout.dims.groupGap), label: 'W', key: 'usage-week', panel: 'week' as const }]),
+    ...(!layout.machines ? [] : [{ x: layout.dims.pad + layout.machinesX, label: ALL_LABEL, key: 'usage-machines', panel: 'machines' as const }]),
     ...(!layout.system ? [] : systemPills(sys).flatMap((p, i) => p.enabled
       ? [{ x: PAD + layout.pillsX + i * (PILL_W + PILL_GAP) + PILL_TEXT, label: p.value, key: `usage-${p.panel}`, panel: p.panel }]
       : []))
@@ -412,16 +428,16 @@ function pillsMarkup(sys: System | null, x0: number): string {
 }
 
 /** Each machine's name inside a ring filled to its load, the same ring as a pill; an off machine draws a dotted track. */
-function machinesMarkup(machines: MachineRing[], x0: number): string {
+function machinesMarkup(machines: MachineRing[], x0: number, d: Dims = FULL): string {
   return machines.map((m, i) => {
-    const cx = x0 + i * (MACHINE_W + MACHINE_GAP) + PILL_R + 1
+    const cx = x0 + i * (ringW(d) + d.ringGap) + d.ringR + 1
     const cy = H / 2
     const off = m.off || m.load === null
     return (
       (off
-        ? `<circle cx="${cx}" cy="${cy}" r="${PILL_R}" fill="none" stroke="${FAINT}" stroke-width="2" stroke-dasharray="2 2"/>`
-        : ring(cx, cy, PILL_R, m.load!, severityColor(m.load!), TRACK)) +
-      `<text x="${cx}" y="${cy + 3}" text-anchor="middle" font-size="${m.name.length > 2 ? 6 : 8}" fill="${off ? FAINT : INK}">${esc(m.name)}</text>`
+        ? `<circle cx="${cx}" cy="${cy}" r="${d.ringR}" fill="none" stroke="${FAINT}" stroke-width="2" stroke-dasharray="2 2"/>`
+        : ring(cx, cy, d.ringR, m.load!, severityColor(m.load!), TRACK)) +
+      `<text x="${cx}" y="${cy + 3}" text-anchor="middle" font-size="${+(((m.name.length > 2 ? 6 : 8) * d.ringR) / PILL_R).toFixed(1)}" fill="${off ? FAINT : INK}">${esc(m.name)}</text>`
     )
   }).join('')
 }
@@ -484,8 +500,9 @@ export function spacerSvg(width: number, height = 1): string {
 export function weekHover(layout: DesktopLayout): { left: number; width: number; height: number } | null {
   const i = layout.panels.indexOf('week')
   if (i < 0) return null
-  const groupW = GROUP_FIXED + layout.barW
-  return { left: (PAD + i * (groupW + GROUP_GAP)) * layout.scale, width: groupW * layout.scale, height: BAND_H * layout.scale }
+  const d = layout.dims
+  const groupW = groupFixed(d) + layout.barW
+  return { left: (d.pad + i * (groupW + d.groupGap)) * layout.scale, width: groupW * layout.scale, height: BAND_H * layout.scale }
 }
 
 /** About how wide `s` draws at 10px in the system font, a little generous so text never collides. */

@@ -264,7 +264,7 @@ test('desktop drawn width fits every pane without shrinking text, and steps asid
   }
 })
 
-test('when tight, dollars go first, then C M D, then the machine rings; W stays to the last', () => {
+test('when tight, dollars go first, then C M D, then the rings squeeze small, then go; W stays to the last', () => {
   expect(typeof desktop.desktopLayout).toBe('function')
   expect(desktop.desktopLayout(160, true, true, 5)).toMatchObject({ spend: true, system: true, barW: 56, panels: ['week'], machines: 5 })
   expect(desktop.desktopLayout(82, true, true, 5)).toMatchObject({ spend: true, system: true, machines: 5 })
@@ -272,7 +272,11 @@ test('when tight, dollars go first, then C M D, then the machine rings; W stays 
   expect(desktop.desktopLayout(72, true, true, 5)).toMatchObject({ spend: false, system: true, machines: 5 })
   expect(desktop.desktopLayout(71, true, true, 5)).toMatchObject({ spend: false, system: false, machines: 5, panels: ['week'] })
   expect(desktop.desktopLayout(42, true, true, 5)).toMatchObject({ system: false, machines: 5, panels: ['week'] })
-  expect(desktop.desktopLayout(41, true, true, 5)).toMatchObject({ system: false, machines: 0, panels: ['week'] })
+  expect(desktop.desktopLayout(42, true, true, 5).dims.pad).toBe(12)
+  // Narrower, the same row squeezes into the compact size instead of dropping the circles.
+  expect(desktop.desktopLayout(41, true, true, 5)).toMatchObject({ system: false, spend: false, machines: 5, panels: ['week'], dims: { pad: 8, ringR: 6 } })
+  expect(desktop.desktopLayout(32, true, true, 5)).toMatchObject({ system: false, machines: 5, panels: ['week'], dims: { pad: 8, ringR: 6 } })
+  expect(desktop.desktopLayout(31, true, true, 5)).toMatchObject({ system: false, machines: 0, panels: ['week'] })
   expect(desktop.desktopLayout(18, true, true, 5)).toMatchObject({ system: false, machines: 0, panels: ['week'] })
   expect(desktop.desktopLayout(17, true, true, 5)).toMatchObject({ panels: [], width: 0 })
   for (let columns = 1; columns <= 300; columns++) {
@@ -395,4 +399,25 @@ test('the All drawer lists each machine with its bars and when it last reported'
   for (const t of ['now', '40 s ago', 'off, 2 h ago', 'no reading yet']) expect(card.source).toContain(`>${t}</text>`)
   expect(card.width).toBe(600)
   expect(card.source).toMatch(/viewBox="0 0 /)
+})
+
+test('a narrow session keeps Week, its percentage and all five circles on one row', () => {
+  const band = bandSvg({ ...input, week: { percentUsed: 87 }, machines: rings }, 32)
+  expect(band.layout.machines).toBe(5)
+  expect(band.width).toBeLessThanOrEqual(32 * 7 - 16)
+  expect(band.alt).toContain('Week 87%')
+  for (const m of rings) expect(band.source).toContain(`>${m.name}</text>`)
+  expect(band.source).toContain('>87%</text>')
+  // The same size for every circle, smaller than the full band's, and no percent beside them.
+  const radii = [...band.source.matchAll(/<circle [^>]*r="([\d.]+)"/g)].map(m => Number(m[1]))
+  expect(new Set(radii)).toEqual(new Set([6]))
+  for (const p of ['22%', '72%', '91%', '20%']) expect(band.source).not.toContain(`>${p}<`)
+  // W and All stay pressable, in that order, and every picture sits inside the row.
+  const parts = bars.bandParts(band, null)
+  expect(parts.filter(p => p.kind === 'button').map(p => (p as { label: string }).label)).toEqual(['W', 'All'])
+  expect(parts.reduce((n, p) => n + (p.kind === 'picture' ? p.width : 0), 0)).toBeLessThanOrEqual(band.width)
+  // One column fewer and there is no room: the circles give way, the percentage does not.
+  const narrower = bandSvg({ ...input, week: { percentUsed: 87 }, machines: rings }, 31)
+  expect(narrower.layout.machines).toBe(0)
+  expect(narrower.source).toContain('>87%</text>')
 })
