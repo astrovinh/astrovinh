@@ -1,7 +1,7 @@
 // Every machine's load in one row: each machine posts a small card to a synced folder,
 // and machines that post nothing (no session open, or not a Mac) are asked over ssh.
 
-import { parseCpu, parseDisk, parseDrives, parseMemory } from './system'
+import { MIN_DRIVE_GB, parseCpu, parseDisk, parseDrives, parseMemory } from './system'
 import type { Drive } from '../types'
 import { parseTop } from './load'
 import type { Top } from './load'
@@ -61,7 +61,7 @@ export function parseCard(text: string | undefined): Card | null {
   const shares = (v: any) => (v && ['xcode', 'node', 'claude', 'sim', 'other'].every(k => Number.isFinite(v[k])) ? { xcode: clamp(v.xcode), node: clamp(v.node), claude: clamp(v.claude), sim: clamp(v.sim), other: clamp(v.other) } : null)
   const cpuShares = shares(c.top?.cpu)
   const memShares = shares(c.top?.mem)
-  const drives: Drive[] = Array.isArray(c.drives) ? c.drives.filter((d: any) => d && typeof d.name === 'string' && Number.isFinite(d.freeGb) && Number.isFinite(d.totalGb) && d.totalGb > 0).slice(0, 12).map((d: any) => ({ name: d.name.slice(0, 12), freeGb: d.freeGb, totalGb: d.totalGb })) : []
+  const drives: Drive[] = Array.isArray(c.drives) ? c.drives.filter((d: any) => d && typeof d.name === 'string' && Number.isFinite(d.freeGb) && Number.isFinite(d.totalGb) && d.totalGb >= MIN_DRIVE_GB).slice(0, 12).map((d: any) => ({ name: d.name.slice(0, 12), freeGb: d.freeGb, totalGb: d.totalGb })) : []
   return { name: c.name, at: c.at, cpu: pct(c.cpu), memory: pct(c.memory), disk, ...(cpuShares && memShares ? { top: { cpu: cpuShares, mem: memShares } } : {}), ...(drives.length ? { drives } : {}) }
 }
 

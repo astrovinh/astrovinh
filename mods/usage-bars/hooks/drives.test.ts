@@ -24,12 +24,19 @@ test('D1 a Mac lists its plugged-in drives, spaces in names and all, and skips i
   expect(parseDrives('')).toEqual([])
 })
 
-test('D2 the PC (WSL) lists its Windows drive letters, without the system drive C: or a tiny card reader', () => {
+test('D2 the PC (WSL) lists its Windows drive letters, without the system drive C: or a small card reader', () => {
   expect(parseDrives(WSL).map(d => d.name)).toEqual(['A:', 'B:', 'D:', 'F:'])
 })
 
+test('D6 only drives over 200 GB are listed, whether read here or from another machine card', () => {
+  const sims = `/dev/disk7s1 18874368 18500000 374368 98% 1 1 1% /Volumes/com.apple.iPhone Simulator\n/dev/disk8s1 18874368 18500000 374368 98% 1 1 1% /Volumes/iOS_23F77\n/dev/disk5s1 976490576 500000000 412000000 55% 1 1 1% /Volumes/T7\n`
+  expect(parseDrives(sims).map(d => d.name)).toEqual(['T7'])
+  const card = parseCard(JSON.stringify({ name: 'a', at: 1, drives: [{ name: 'com.apple.iP', freeGb: 0.5, totalGb: 18 }, { name: 'T7', freeGb: 400, totalGb: 931 }, { name: 'Small', freeGb: 150, totalGb: 199 }] }))!
+  expect(card.drives!.map(d => d.name)).toEqual(['T7'])
+})
+
 test('D3 many drives are all kept up to a limit', () => {
-  const many = Array.from({ length: 20 }, (_, i) => `/dev/disk${i}s1 100000000 50000000 50000000 50% 1 1 1% /Volumes/Drive${i}`).join('\n')
+  const many = Array.from({ length: 20 }, (_, i) => `/dev/disk${i}s1 250000000 125000000 125000000 50% 1 1 1% /Volumes/Drive${i}`).join('\n')
   expect(parseDrives(many)).toHaveLength(MAX_DRIVES)
 })
 
