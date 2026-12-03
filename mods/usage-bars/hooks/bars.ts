@@ -471,12 +471,15 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
   const seenW = 74
   const cols = ['CPU', 'Memory', 'Disk']
   const colW = Math.max(30, (width - PAD * 2 - nameW - seenW) / 3)
-  // Narrow drawers stack each machine in three lines: name and time, the two bars, then the disk.
+  // Narrow drawers use two lines per machine and one header: the name with its disk (or when it went quiet), then the CPU and memory bars.
   const compact = width < 400
-  const rowH = compact ? 56 : 22
-  const top = compact ? PAD - 2 : PAD + 14
+  const rowH = compact ? 40 : 22
+  const top = PAD + 14
   const parts: string[] = [`<line x1="${PAD}" y1="1" x2="${width - PAD}" y2="1" stroke="${TRACK}"/>`]
-  if (!compact) cols.forEach((c, i) => parts.push(`<text x="${PAD + nameW + i * colW}" y="${top}" font-size="11" fill="${FAINT}">${c}</text>`))
+  const half = (width - PAD * 2 - 12) / 2
+  if (compact) {
+    parts.push(`<text x="${PAD}" y="${top}" font-size="11" fill="${FAINT}">CPU</text><text x="${PAD + half + 12}" y="${top}" font-size="11" fill="${FAINT}">Memory</text>`)
+  } else cols.forEach((c, i) => parts.push(`<text x="${PAD + nameW + i * colW}" y="${top}" font-size="11" fill="${FAINT}">${c}</text>`))
   const seenKinds = new Set<Kind>()
   const isOff = (r: MachineRow) => r.at === null || now - r.at > stale
   /** One bar: a track, then the colored shares drawn longest first so each rounded end sits on the one before. */
@@ -499,28 +502,29 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
     const y = top + 10 + j * rowH
     const off = isOff(r)
     parts.push(`<text x="${PAD}" y="${y + 9}" text-anchor="start" font-size="12" fill="${off ? FAINT : INK}">${esc(r.name)}</text>`)
-    const half = (width - PAD * 2 - 12) / 2
-    ;[{ v: r.cpu, s: r.top?.cpu, label: 'CPU' }, { v: r.memory, s: r.top?.mem, label: 'Mem' }].forEach(({ v, s, label }, i) => {
-      const x = compact ? PAD + i * (half + 12) + 26 : PAD + nameW + i * colW
-      const w = compact ? half - 26 - 30 : colW - 38
+    ;[{ v: r.cpu, s: r.top?.cpu }, { v: r.memory, s: r.top?.mem }].forEach(({ v, s }, i) => {
+      const x = compact ? PAD + i * (half + 12) : PAD + nameW + i * colW
+      const w = compact ? half - 32 : colW - 38
       const by = compact ? y + 16 : y
-      if (compact) parts.push(`<text x="${x - 26}" y="${by + 9}" font-size="10" fill="${FAINT}">${label}</text>`)
       bar(x, by, w, off ? null : v, s)
       if (!off && v !== null) parts.push(`<text x="${x + w + 5}" y="${by + 8}" font-size="10" fill="${FAINT}">${Math.round(v)}%</text>`)
     })
-    const dx = compact ? PAD : PAD + nameW + 2 * colW
-    const dy = compact ? y + 34 : y
+    const dx = PAD + nameW + 2 * colW
+    const seen = r.at === null ? 'no reading yet' : off ? `off, ${ago(now - r.at)}` : ago(now - r.at)
     if (!off && r.diskFreeGb != null) {
       const level = diskLevel(r.diskFreeGb)
-      parts.push(`<text x="${dx}" y="${dy + 9}" font-size="11" fill="${DISK_COLOR[level]}">${freeText(r.diskFreeGb)}${level === 'ok' ? '' : ` ${level}`}</text>`)
+      const text = `${freeText(r.diskFreeGb)}${level === 'ok' ? '' : ` ${level}`}`
+      parts.push(`<text x="${compact ? width - PAD : dx}" y="${y + 9}"${compact ? ' text-anchor="end"' : ''} font-size="11" fill="${DISK_COLOR[level]}">${text}</text>`)
+    } else if (!off && compact) {
+      // A card from an older version has the percent only.
+      parts.push(`<text x="${width - PAD}" y="${y + 9}" text-anchor="end" font-size="11" fill="${FAINT}">${Math.round(r.disk ?? 0)}% disk used</text>`)
     } else if (!off) {
-      // A card from an older version has the percent only: keep the plain bar for it.
       const w = colW - 12
-      parts.push(`<rect x="${dx}" y="${dy + 3}" width="${w}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${TRACK}"/>`)
-      if (!off && r.disk !== null && r.disk > 0) parts.push(`<rect x="${dx}" y="${dy + 3}" width="${Math.max(BAR_H, (w * r.disk) / 100)}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${severityColor(r.disk)}"/>`)
+      parts.push(`<rect x="${dx}" y="${y + 3}" width="${w}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${TRACK}"/>`)
+      if (r.disk !== null && r.disk > 0) parts.push(`<rect x="${dx}" y="${y + 3}" width="${Math.max(BAR_H, (w * r.disk) / 100)}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${severityColor(r.disk)}"/>`)
     }
-    const seen = r.at === null ? 'no reading yet' : off ? `off, ${ago(now - r.at)}` : ago(now - r.at)
-    parts.push(`<text x="${width - PAD}" y="${y + 9}" text-anchor="end" font-size="11" fill="${FAINT}">${seen}</text>`)
+    // Narrow: the time only shows when a machine has gone quiet, so a healthy row has nothing extra to read.
+    if (!compact || off) parts.push(`<text x="${width - PAD}" y="${y + 9}" text-anchor="end" font-size="11" fill="${FAINT}">${seen}</text>`)
   })
   let height = top + 10 + rows.length * rowH + PAD / 2
   if (seenKinds.size) {
