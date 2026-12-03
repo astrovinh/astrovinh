@@ -462,6 +462,24 @@ export function diskLevel(freeGb: number): 'low' | 'tight' | 'ok' {
 export function freeText(gb: number): string {
   return gb >= 1000 ? `${(gb / 1000).toFixed(1)} TB free` : gb >= 10 ? `${Math.round(gb)} GB free` : `${gb.toFixed(1)} GB free`
 }
+/** The disk's whole size, worked out from the free space and the used share; null when either is missing. */
+export function diskTotalGb(percent: number | null, freeGb: number | null | undefined): number | null {
+  return percent !== null && freeGb != null && percent < 99.5 ? freeGb / (1 - percent / 100) : null
+}
+const num = (gb: number) => (gb >= 10 ? String(Math.round(gb)) : gb.toFixed(1))
+/** "269 / 994 GB free", or "269 GB / 1.9 TB free" once the disk passes a terabyte. */
+export function freeOf(freeGb: number, totalGb: number): string {
+  return totalGb >= 1000 ? `${num(freeGb)} GB / ${(totalGb / 1000).toFixed(1)} TB free` : `${num(freeGb)} / ${num(totalGb)} GB free`
+}
+/** The longest wording that fits `room` (css px at 11px type): both numbers with the word, both numbers, then free space alone. */
+function diskLabel(r: MachineRow, room: number): string {
+  const free = r.diskFreeGb!
+  const level = diskLevel(free)
+  const word = level === 'ok' ? '' : ` ${level}`
+  const total = diskTotalGb(r.disk, free)
+  const options = [...(total === null ? [] : [freeOf(free, total) + word, freeOf(free, total)]), freeText(free) + word, freeText(free)]
+  return options.find(o => textWidth(o) * 1.1 <= room) ?? options[options.length - 1]!
+}
 const DISK_COLOR = { low: '#f7768e', tight: '#e0af68', ok: INK }
 
 /** The All drawer: each machine on one line with CPU and memory bars colored by what uses them, the disk as space left, and when it last reported. */
@@ -513,7 +531,7 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
     const seen = r.at === null ? 'no reading yet' : off ? `off, ${ago(now - r.at)}` : ago(now - r.at)
     if (!off && r.diskFreeGb != null) {
       const level = diskLevel(r.diskFreeGb)
-      const text = `${freeText(r.diskFreeGb)}${level === 'ok' ? '' : ` ${level}`}`
+      const text = diskLabel(r, compact ? width - PAD * 2 - 30 : colW)
       parts.push(`<text x="${compact ? width - PAD : dx}" y="${y + 9}"${compact ? ' text-anchor="end"' : ''} font-size="11" fill="${DISK_COLOR[level]}">${text}</text>`)
     } else if (!off && compact) {
       // A card from an older version has the percent only.
@@ -548,7 +566,8 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
   }
   const alt = rows.map(r => {
     if (isOff(r)) return `${r.name} off`
-    const disk = r.diskFreeGb != null ? `${freeText(r.diskFreeGb)}${diskLevel(r.diskFreeGb) === 'ok' ? '' : `, ${diskLevel(r.diskFreeGb)}`}` : p(r.disk)
+    const total = diskTotalGb(r.disk, r.diskFreeGb)
+    const disk = r.diskFreeGb != null ? `${total === null ? freeText(r.diskFreeGb) : freeOf(r.diskFreeGb, total)}${diskLevel(r.diskFreeGb) === 'ok' ? '' : `, ${diskLevel(r.diskFreeGb)}`}` : p(r.disk)
     return `${r.name} CPU ${p(r.cpu)}${who(r.cpu, r.top?.cpu)}, memory ${p(r.memory)}${who(r.memory, r.top?.mem)}, disk ${disk}`
   }).join('; ') || 'No machines yet'
   return { source: svgOpen(width, height, scale, 12) + parts.join('') + '</svg>', alt, width: maxWidth, height: height * scale }
