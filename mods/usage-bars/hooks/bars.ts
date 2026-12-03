@@ -516,8 +516,27 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
       parts.push(`<rect x="${x}" y="${y + 3}" width="${Math.max(BAR_H, (w * g.end) / 100)}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${LOAD_COLOR[g.kind]}"/>`)
     }
   }
-  rows.forEach((r, j) => {
-    const y = top + 10 + j * rowH
+  // A machine with drives plugged in gets one more small line for them.
+  const driveRoom = width - PAD * 2 - (compact ? 0 : nameW)
+  /** Each drive as "T7 412 / 931 GB", on a grid of equal columns so wrapped lines line up. */
+  const driveLines = (r: MachineRow) => {
+    const out: { text: string; x: number; line: number; color: string }[] = []
+    if (isOff(r)) return { out, lines: 0 }
+    const list = [...(r.drives ?? [])].sort((a, b) => a.name.localeCompare(b.name)).map(d => ({ d, text: `${d.name} ${freeOf(d.freeGb, d.totalGb)}` }))
+    if (!list.length) return { out, lines: 0 }
+    const colW = Math.max(...list.map(i => textWidth(i.text))) + 12
+    const perLine = Math.max(1, Math.floor((driveRoom + 12) / colW))
+    list.forEach(({ d, text }, i) => {
+      const level = diskLevel(d.freeGb)
+      out.push({ text, x: (i % perLine) * colW, line: Math.floor(i / perLine), color: level === 'ok' ? FAINT : DISK_COLOR[level] })
+    })
+    return { out, lines: Math.ceil(list.length / perLine) }
+  }
+  const extra = (r: MachineRow) => driveLines(r).lines * 12
+  let cursor = top + 10
+  rows.forEach(r => {
+    const y = cursor
+    cursor += rowH + extra(r)
     const off = isOff(r)
     parts.push(`<text x="${PAD}" y="${y + 9}" text-anchor="start" font-size="12" fill="${off ? FAINT : INK}">${esc(r.name)}</text>`)
     ;[{ v: r.cpu, s: r.top?.cpu }, { v: r.memory, s: r.top?.mem }].forEach(({ v, s }, i) => {
@@ -541,10 +560,13 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
       parts.push(`<rect x="${dx}" y="${y + 3}" width="${w}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${TRACK}"/>`)
       if (r.disk !== null && r.disk > 0) parts.push(`<rect x="${dx}" y="${y + 3}" width="${Math.max(BAR_H, (w * r.disk) / 100)}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${severityColor(r.disk)}"/>`)
     }
+    for (const d of driveLines(r).out) {
+      parts.push(`<text x="${(compact ? PAD : PAD + nameW) + d.x}" y="${y + (compact ? 38 : 22) + d.line * 12}" font-size="10" fill="${d.color}">${esc(d.text)}</text>`)
+    }
     // Narrow: the time only shows when a machine has gone quiet, so a healthy row has nothing extra to read.
     if (!compact || off) parts.push(`<text x="${width - PAD}" y="${y + 9}" text-anchor="end" font-size="11" fill="${FAINT}">${seen}</text>`)
   })
-  let height = top + 10 + rows.length * rowH + PAD / 2
+  let height = cursor + PAD / 2
   if (seenKinds.size) {
     // The legend wraps to a new line rather than run past the right edge.
     let x = PAD

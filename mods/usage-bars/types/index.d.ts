@@ -12,13 +12,15 @@ export type View = { panel: 'cpu' | 'mem' | 'disk' | null; phase: 'looking' | 'r
 /** One machine's last reading for the All row and drawer; `at` is null until it has ever reported. */
 export type LoadShares = { xcode: number; node: number; claude: number; sim: number; other: number }
 export type LoadTop = { cpu: LoadShares; mem: LoadShares }
-export type MachineRow = { name: string; cpu: number | null; memory: number | null; disk: number | null; at: number | null; diskFreeGb?: number | null; top?: LoadTop | null }
+export type Drive = { name: string; freeGb: number; totalGb: number }
+export type MachineRow = { name: string; drives?: Drive[]; cpu: number | null; memory: number | null; disk: number | null; at: number | null; diskFreeGb?: number | null; top?: LoadTop | null }
 
 export type Segment = { name: string; tokens: number; kind: 'used' | 'free' | 'buffer' | 'deferred' }
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 export type Spend = { week: number; today: number; sessionsToday: number; session: number }
 export type System = {
   top?: LoadTop | null
+  drives?: Drive[]
   cpu: number | null
   cores: number
   memory: number | null

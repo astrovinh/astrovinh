@@ -6,7 +6,7 @@ import { bandInset, bandParts, bandSvg, contextCells, detailSvg, drawer, limitCe
 import type { Cell, Panel } from './bars'
 import { parseLedger, record, totals } from './ledger'
 import type { Ledger } from './ledger'
-import { parseCpu, parseDisk, parseMemory } from './system'
+import { parseCpu, parseDisk, parseDrives, parseMemory } from './system'
 import { cleanupActions, initialView } from './actions'
 import { drawerView } from './drawer'
 import { scanUsage } from './usage'
@@ -15,7 +15,7 @@ import { gaugeFor } from './gauge'
 import { askOverSsh, CARD_DIR, parseConfig, readCards, roster, STALE_MS } from './machines'
 import type { Card, MachinesConfig } from './machines'
 import type { Top } from './load'
-import type { MachineRow, Usage } from '../types'
+import type { Drive, MachineRow, Usage } from '../types'
 
 const segments = atom({ plugin: 'usage-bars', key: 'segments' } as const, [] as Segment[])
 const window_ = atom({ plugin: 'usage-bars', key: 'window' } as const, 0)
@@ -58,6 +58,7 @@ async function pollSystem($: any) {
     ])
     // macOS keeps user files on the Data volume; `/` is the sealed system snapshot.
     const df = (await run($, ['df', '-k', '/System/Volumes/Data'])) || (await run($, ['df', '-k', '/']))
+    const drives = parseDrives(await run($, ['df', '-k']))
     const s = {
       cpu: parseCpu(ps, cores),
       cores,
@@ -65,7 +66,8 @@ async function pollSystem($: any) {
       memoryGb: memoryBytes ? memoryBytes / 1e9 : null,
       disk: parseDisk(df),
       battery: null,
-      top: parseTop(top, cores, memoryBytes)
+      top: parseTop(top, cores, memoryBytes),
+      drives
     }
     await update($, system, () => s)
     await shareLoad($, s)
@@ -82,16 +84,16 @@ const asked = new Map<string, Card>()
 let asking = false
 
 /** Posts this machine's card, then gathers every machine's latest one into the All row. */
-async function shareLoad($: any, s: { cpu: number | null; memory: number | null; disk: { percent: number; freeGb: number } | null; top?: Top | null }) {
+async function shareLoad($: any, s: { cpu: number | null; memory: number | null; disk: { percent: number; freeGb: number } | null; top?: Top | null; drives?: Drive[] }) {
   config = parseConfig(await $.fs.read(`${$.plugin.root}/${CONFIG}`).catch(() => undefined))
   const cfg = config
   if (!cfg) return update($, machines, () => [])
-  const mine: Card = { name: cfg.name, at: await $.clock.now(), cpu: s.cpu, memory: s.memory, disk: s.disk, ...(s.top ? { top: s.top } : {}) }
+  const mine: Card = { name: cfg.name, at: await $.clock.now(), cpu: s.cpu, memory: s.memory, disk: s.disk, ...(s.top ? { top: s.top } : {}), ...(s.drives?.length ? { drives: s.drives } : {}) }
   if (cfg.outbox) await $.fs.write(`${cfg.outbox}/${CARD_DIR}/${cfg.name}.json`, JSON.stringify(mine)).catch(() => {})
   const posted = cfg.inbox ? await readCards({ list: p => $.fs.list(p), read: p => $.fs.read(p) }, cfg.inbox) : []
   const cards = [mine, ...posted.filter(c => c.name !== cfg.name), ...asked.values()]
   await update($, machines, () => roster(cfg, cards).map(r => ({
-    name: r.name, cpu: r.card?.cpu ?? null, memory: r.card?.memory ?? null, disk: r.card?.disk?.percent ?? null, diskFreeGb: r.card?.disk?.freeGb ?? null, top: r.card?.top ?? null, at: r.card?.at ?? null
+    name: r.name, cpu: r.card?.cpu ?? null, memory: r.card?.memory ?? null, disk: r.card?.disk?.percent ?? null, diskFreeGb: r.card?.disk?.freeGb ?? null, top: r.card?.top ?? null, drives: r.card?.drives ?? [], at: r.card?.at ?? null
   })))
 }
 

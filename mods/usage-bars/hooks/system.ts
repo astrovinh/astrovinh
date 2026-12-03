@@ -1,7 +1,7 @@
 // How the machine is running: CPU, memory, disk and battery, read from macOS
 // command output and drawn as small rings.
 
-import type { System } from '../types'
+import type { Drive, System } from '../types'
 
 export type { System }
 
@@ -60,4 +60,29 @@ export function ring(cx: number, cy: number, r: number, percent: number, color: 
         `stroke-dasharray="${on.toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 ${cx} ${cy})"/>`
       : '')
   )
+}
+
+const SKIP_DRIVE = /^(Recovery|Preboot|VM|Update|Data|xarts|iSCPreboot|Hardware)$/
+export const MAX_DRIVES = 12
+/**
+ * Drives beside the main disk, from `df -k`: anything under /Volumes (macOS), /media, /mnt or /run/media
+ * (Linux), and Windows drive letters that WSL mounts at /mnt/<letter> (shown as "D:"; C: is the Windows system drive and
+ * is left out). Small mounts such as an installer image or a card reader are left out.
+ */
+export function parseDrives(dfOut: string): Drive[] {
+  const out: Drive[] = []
+  for (const line of dfOut.split('\n')) {
+    const m = /^(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s.*?(\/(?:Volumes|media|mnt|run\/media)\/.+)$/.exec(line)
+    if (!m) continue
+    const parts = m[5]!.split('/').filter(Boolean)
+    const letter = /^[A-Za-z]:\\?$/.test(m[1]!) && /^mnt$/.test(parts[0]!) && /^[a-z]$/i.test(parts[1] ?? '') && parts.length === 2
+    if (!letter && !m[1]!.startsWith('/dev/')) continue
+    let name = (letter ? `${parts[1]!.toUpperCase()}:` : parts[0] === 'run' ? parts[3] : parts[1]) ?? ''
+    if (letter && name === 'C:') continue
+    if (!name || SKIP_DRIVE.test(name) || out.some(d => d.name === name)) continue
+    const total = ((Number(m[3]) + Number(m[4])) * 1024) / 1e9
+    if (total < 8) continue
+    out.push({ name: name.replace(/[^\x20-\x7e]/g, '?').slice(0, 12), freeGb: (Number(m[4]) * 1024) / 1e9, totalGb: total })
+  }
+  return out.slice(0, MAX_DRIVES)
 }

@@ -1,7 +1,8 @@
 // Every machine's load in one row: each machine posts a small card to a synced folder,
 // and machines that post nothing (no session open, or not a Mac) are asked over ssh.
 
-import { parseCpu, parseDisk, parseMemory } from './system'
+import { parseCpu, parseDisk, parseDrives, parseMemory } from './system'
+import type { Drive } from '../types'
 import { parseTop } from './load'
 import type { Top } from './load'
 
@@ -13,6 +14,8 @@ export type Card = {
   disk: { percent: number; freeGb: number } | null
   /** Who is using the CPU and memory, by kind; a card from an older version has none. */
   top?: Top
+  /** Drives plugged in beside the main disk; none for a card from an older version. */
+  drives?: Drive[]
 }
 
 /** Where this machine's own card goes, where to look for others, and who to ask over ssh. Kept per machine, outside git. */
@@ -58,7 +61,8 @@ export function parseCard(text: string | undefined): Card | null {
   const shares = (v: any) => (v && ['xcode', 'node', 'claude', 'sim', 'other'].every(k => Number.isFinite(v[k])) ? { xcode: clamp(v.xcode), node: clamp(v.node), claude: clamp(v.claude), sim: clamp(v.sim), other: clamp(v.other) } : null)
   const cpuShares = shares(c.top?.cpu)
   const memShares = shares(c.top?.mem)
-  return { name: c.name, at: c.at, cpu: pct(c.cpu), memory: pct(c.memory), disk, ...(cpuShares && memShares ? { top: { cpu: cpuShares, mem: memShares } } : {}) }
+  const drives: Drive[] = Array.isArray(c.drives) ? c.drives.filter((d: any) => d && typeof d.name === 'string' && Number.isFinite(d.freeGb) && Number.isFinite(d.totalGb) && d.totalGb > 0).slice(0, 12).map((d: any) => ({ name: d.name.slice(0, 12), freeGb: d.freeGb, totalGb: d.totalGb })) : []
+  return { name: c.name, at: c.at, cpu: pct(c.cpu), memory: pct(c.memory), disk, ...(cpuShares && memShares ? { top: { cpu: cpuShares, mem: memShares } } : {}), ...(drives.length ? { drives } : {}) }
 }
 
 /** How busy a machine is right now: the higher of CPU and memory. Disk fills slowly and stays in the drawer. */
@@ -81,7 +85,7 @@ export function roster(cfg: MachinesConfig, cards: Card[]): { name: string; card
 
 /** Asks for the same three readings on a Mac or on Linux, each section after a marker line. */
 const TOP = `ps -A -ww -o %cpu=,rss=,command= | cut -c1-120 | awk '$1>=0.2||$2>=20000'`
-export const REMOTE = ['if [ "$(uname)" = Darwin ]; then', `echo @cores; sysctl -n hw.ncpu; echo @memsize; sysctl -n hw.memsize; echo @ps; ps -A -o %cpu=; echo @pressure; memory_pressure -Q; echo @df; df -k /System/Volumes/Data; echo @top; ${TOP};`, 'else', `echo @cores; nproc; echo @stat; head -1 /proc/stat; sleep 1; head -1 /proc/stat; echo @free; free -b; echo @df; df -kP /; echo @top; ${TOP};`, 'fi'].join(' ')
+export const REMOTE = ['if [ "$(uname)" = Darwin ]; then', `echo @cores; sysctl -n hw.ncpu; echo @memsize; sysctl -n hw.memsize; echo @ps; ps -A -o %cpu=; echo @pressure; memory_pressure -Q; echo @df; df -k /System/Volumes/Data; echo @top; ${TOP}; echo @vols; df -k | grep ' /Volumes/' || true;`, 'else', `echo @cores; nproc; echo @stat; head -1 /proc/stat; sleep 1; head -1 /proc/stat; echo @free; free -b; echo @df; df -kP /; echo @top; ${TOP}; echo @vols; df -kP | grep -E ' /(media|mnt|run/media)/' || true;`, 'fi'].join(' ')
 
 function sections(out: string): Record<string, string> {
   const s: Record<string, string> = {}
@@ -127,7 +131,8 @@ export function parseRemote(name: string, out: string, now: number): Card {
   const cores = Number((s.cores ?? '').trim()) || 0
   const total = s.memsize !== undefined ? Number(s.memsize.trim()) : Number(/^Mem:\s+(\d+)/m.exec(s.free ?? '')?.[1])
   const top = s.top !== undefined ? parseTop(s.top, cores, total) : null
-  return { name, at: now, cpu, memory, disk: parseDisk(s.df ?? ''), ...(top ? { top } : {}) }
+  const drives = parseDrives(s.vols ?? '')
+  return { name, at: now, cpu, memory, disk: parseDisk(s.df ?? ''), ...(top ? { top } : {}), ...(drives.length ? { drives } : {}) }
 }
 
 type Run = (argv: string[], init?: { timeoutMs?: number }) => Promise<{ exitCode: number; stdout: string; stderr?: string }>
