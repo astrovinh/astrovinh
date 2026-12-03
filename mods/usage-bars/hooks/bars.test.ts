@@ -413,9 +413,9 @@ test('the All drawer colors each bar by what uses it and shows the disk as space
   const card = bars.machinesSvg(rows, now, 1.15, 600, 90_000)
   expect(card.alt).toBe('26 CPU 70% (Xcode 43%, Node 22%), memory 40% (Xcode 10%, Node 10%), disk 316 GB / 1.6 TB free; PC CPU 20%, memory 30%, disk 9.4 / 188 GB free, low; M2 CPU 10%, memory 10%, disk 42 / 280 GB free, tight; M4 CPU 10%, memory 10%, disk 10%')
   // Free space shows with the disk's whole size when it fits, and is colored red under 15 GB and amber under 60 GB; plenty stays plain.
-  expect(card.source).toMatch(/fill="#f7768e">9\.4( GB| \/ 188 GB) free( low)?</)
-  expect(card.source).toMatch(/fill="#e0af68">42( GB| \/ 280 GB) free( tight)?</)
-  expect(card.source).toMatch(/fill="#8b8b8b">316 GB( \/ 1\.6 TB)? free</)
+  expect(card.source).toMatch(/fill="#f7768e">9\.4( GB free| \/ 188 GB)( low)?</)
+  expect(card.source).toMatch(/fill="#e0af68">42( GB free| \/ 280 GB)( tight)?</)
+  expect(card.source).toMatch(/fill="#8b8b8b">316( GB free| GB \/ 1\.6 TB)</)
   // Bars use the kind colors, and a legend names only the kinds on show.
   for (const c of ['#6aa8ff', '#9ccf6a', '#8a8f98']) expect(card.source).toContain(`fill="${c}"`)
   for (const n of ['Xcode', 'Node', 'Other']) expect(card.source).toContain(`>${n}</text>`)
@@ -465,21 +465,22 @@ test('the All drawer stacks each machine in a narrow drawer so nothing overlaps'
       expect(sorted[i]!.x - sorted[i - 1]!.x, `${sorted[i - 1]!.t} | ${sorted[i]!.t}`).toBeGreaterThan(textWidth(sorted[i - 1]!.t) * 0.9)
     }
   }
-  expect(card.source).toContain('>9.4 / 47 GB free low</text>')
+  expect(card.source).toContain('>9.4 / 47 GB low</text>')
 })
 
 test('free space is written as free / whole size, in terabytes past 1000 GB, and falls back to free alone when short of room', () => {
   expect(Math.round(bars.diskTotalGb(80, 316)!)).toBe(1580)
   expect(bars.diskTotalGb(null, 316)).toBe(null)
   expect(bars.diskTotalGb(100, 0)).toBe(null)
-  expect(bars.freeOf(269, 994)).toBe('269 / 994 GB free')
-  expect(bars.freeOf(9.4, 188)).toBe('9.4 / 188 GB free')
-  expect(bars.freeOf(316, 1580)).toBe('316 GB / 1.6 TB free')
+  expect(bars.freeOf(269, 994)).toBe('269 / 994 GB')
+  expect(bars.freeOf(9.4, 188)).toBe('9.4 / 188 GB')
+  expect(bars.freeOf(316, 1580)).toBe('316 GB / 1.6 TB')
   const now = 1_000_000
   const row = [{ name: '26', cpu: 1, memory: 1, disk: 73, diskFreeGb: 269, at: now }]
-  expect(bars.machinesSvg(row, now, 1.15, 330, 90_000).source).toContain('>269 / 996 GB free</text>')
+  expect(bars.machinesSvg(row, now, 1.15, 330, 90_000).source).toContain('>269 / 996 GB</text>')
   // A drawer whose column is too tight for both numbers keeps the free space alone.
-  expect(bars.machinesSvg(row, now, 1.15, 460, 90_000).source).toContain('>269 GB free</text>')
+  const big = [{ ...row[0]!, disk: 80, diskFreeGb: 316 }]
+  expect(bars.machinesSvg(big, now, 1.15, 460, 90_000).source).toContain('>316 GB free</text>')
   // A card with no used share cannot give a size, so it shows free space alone.
   expect(bars.machinesSvg([{ ...row[0]!, disk: null }], now, 1.15, 330, 90_000).source).toContain('>269 GB free</text>')
 })

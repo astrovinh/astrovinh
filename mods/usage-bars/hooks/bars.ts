@@ -467,9 +467,9 @@ export function diskTotalGb(percent: number | null, freeGb: number | null | unde
   return percent !== null && freeGb != null && percent < 99.5 ? freeGb / (1 - percent / 100) : null
 }
 const num = (gb: number) => (gb >= 10 ? String(Math.round(gb)) : gb.toFixed(1))
-/** "269 / 994 GB free", or "269 GB / 1.9 TB free" once the disk passes a terabyte. */
+/** "269 / 994 GB", or "269 GB / 1.9 TB" once the disk passes a terabyte: free space, then the whole size. */
 export function freeOf(freeGb: number, totalGb: number): string {
-  return totalGb >= 1000 ? `${num(freeGb)} GB / ${(totalGb / 1000).toFixed(1)} TB free` : `${num(freeGb)} / ${num(totalGb)} GB free`
+  return totalGb >= 1000 ? `${num(freeGb)} GB / ${(totalGb / 1000).toFixed(1)} TB` : `${num(freeGb)} / ${num(totalGb)} GB`
 }
 /** The longest wording that fits `room` (css px at 11px type): both numbers with the word, both numbers, then free space alone. */
 function diskLabel(r: MachineRow, room: number): string {
@@ -567,7 +567,7 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
   const alt = rows.map(r => {
     if (isOff(r)) return `${r.name} off`
     const total = diskTotalGb(r.disk, r.diskFreeGb)
-    const disk = r.diskFreeGb != null ? `${total === null ? freeText(r.diskFreeGb) : freeOf(r.diskFreeGb, total)}${diskLevel(r.diskFreeGb) === 'ok' ? '' : `, ${diskLevel(r.diskFreeGb)}`}` : p(r.disk)
+    const disk = r.diskFreeGb != null ? `${total === null ? freeText(r.diskFreeGb) : freeOf(r.diskFreeGb, total) + ' free'}${diskLevel(r.diskFreeGb) === 'ok' ? '' : `, ${diskLevel(r.diskFreeGb)}`}` : p(r.disk)
     return `${r.name} CPU ${p(r.cpu)}${who(r.cpu, r.top?.cpu)}, memory ${p(r.memory)}${who(r.memory, r.top?.mem)}, disk ${disk}`
   }).join('; ') || 'No machines yet'
   return { source: svgOpen(width, height, scale, 12) + parts.join('') + '</svg>', alt, width: maxWidth, height: height * scale }
