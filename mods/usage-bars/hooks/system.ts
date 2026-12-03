@@ -64,10 +64,12 @@ export function ring(cx: number, cy: number, r: number, percent: number, color: 
 
 const SKIP_DRIVE = /^(Recovery|Preboot|VM|Update|Data|xarts|iSCPreboot|Hardware)$/
 export const MAX_DRIVES = 12
+/** Only real drives are listed: mounted disk images (simulator runtimes, installers) are far smaller. */
+export const MIN_DRIVE_GB = 200
 /**
  * Drives beside the main disk, from `df -k`: anything under /Volumes (macOS), /media, /mnt or /run/media
  * (Linux), and Windows drive letters that WSL mounts at /mnt/<letter> (shown as "D:"; C: is the Windows system drive and
- * is left out). Small mounts such as an installer image or a card reader are left out.
+ * is left out). Anything under 200 GB (installer images, simulator runtimes, card readers) is left out.
  */
 export function parseDrives(dfOut: string): Drive[] {
   const out: Drive[] = []
@@ -81,7 +83,7 @@ export function parseDrives(dfOut: string): Drive[] {
     if (letter && name === 'C:') continue
     if (!name || SKIP_DRIVE.test(name) || out.some(d => d.name === name)) continue
     const total = ((Number(m[3]) + Number(m[4])) * 1024) / 1e9
-    if (total < 8) continue
+    if (total < MIN_DRIVE_GB) continue
     out.push({ name: name.replace(/[^\x20-\x7e]/g, '?').slice(0, 12), freeGb: (Number(m[4]) * 1024) / 1e9, totalGb: total })
   }
   return out.slice(0, MAX_DRIVES)
