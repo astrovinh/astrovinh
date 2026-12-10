@@ -61,13 +61,14 @@ function parseProcs(out: string): Proc[] {
 /** A job seen in one reading: its root process, how long it has run, the CPU time of its whole tree and how many processes the tree holds. */
 export type Seen = { kind: JobKind; pid: number; ageS: number; cpuS: number; n: number }
 
-export function readProcs(out: string): { seen: Seen[]; sims: { booted: number; orphans: number } } {
+export function readProcs(out: string): { seen: Seen[]; sims: { booted: number; orphans: number }; ages: Map<number, number>; trees: Map<number, Set<number>> } {
   const procs = parseProcs(out)
   const byPid = new Map(procs.map(p => [p.pid, p]))
   const kids = new Map<number, Proc[]>()
   for (const p of procs) kids.set(p.ppid, [...(kids.get(p.ppid) ?? []), p])
   const kindOf = new Map(procs.map(p => [p.pid, jobKind(p.command)] as const))
   const seen: Seen[] = []
+  const trees = new Map<number, Set<number>>()
   for (const p of procs) {
     const kind = kindOf.get(p.pid)
     if (!kind) continue
@@ -96,11 +97,16 @@ export function readProcs(out: string): { seen: Seen[]; sims: { booted: number; 
       stack.push(...(kids.get(q.pid) ?? []))
     }
     seen.push({ kind, pid: p.pid, ageS: p.ageS, cpuS, n })
+    trees.set(p.pid, visit)
   }
   // One launchd_sim per booted device. The per-device services that outlive their device are orphans.
   const booted = procs.filter(p => /launchd_sim/.test(p.command)).length
   const services = procs.filter(p => /Sim(Stream|Audio)ProcessorService/.test(p.command)).length
-  return { seen, sims: { booted, orphans: booted === 0 ? services : 0 } }
+  return { seen, sims: { booted, orphans: booted === 0 ? services : 0 }, ages: new Map(procs.map(q => [q.pid, q.ageS])), trees }
+}
+
+function jobOf(s: Seen, anchor: Anchor, now: number): Job {
+  return { kind: s.kind, ageS: Math.round(s.ageS), quietS: Math.max(0, Math.floor((now - anchor.since) / 1000)) }
 }
 
 /** Where a job's quiet window began: reset when its tree does anything. Kept between readings. */
@@ -136,10 +142,46 @@ export function track(prev: Tracker, machine: string, seen: Seen[], now: number)
     const moved = !was || Math.abs(s.cpuS - was.cpu) >= IDLE_CPU_S || s.n !== was.n || s.ageS < was.age
     const anchor: Anchor = moved ? { cpu: s.cpuS, n: s.n, age: s.ageS, since: now } : { ...was!, age: s.ageS }
     next[key] = anchor
-    jobs.push({ kind: s.kind, ageS: Math.round(s.ageS), quietS: Math.max(0, Math.floor((now - anchor.since) / 1000)) })
+    jobs.push(jobOf(s, anchor, now))
   }
   jobs.sort((a, b) => b.quietS - a.quietS || b.ageS - a.ageS)
   return { jobs: jobs.slice(0, MAX_JOBS), next }
+}
+
+/**
+ * Lane launchers leave one small `key=value` file per job in `$HOME/.claude/lane-jobs/` (see docs/case-map-job-records.md).
+ * This prints one `job|state|kind|pid|start|name|secondsSinceOutput` line per file, newest first, at most 40 files.
+ * Files are read as data only: nothing in one is ever run, a name keeps only letters, digits, space . _ -, and a log is looked at only when it is an absolute path to a regular file.
+ * The seconds are worked out on the machine itself, so a clock that is off cannot matter.
+ */
+export const JOBS_SH =
+  'd="$HOME/.claude/lane-jobs"; if [ -d "$d" ]; then n=$(date +%s); echo "jobnow|$n"; ls -t "$d" 2>/dev/null | head -n 40 | while IFS= read -r b; do case "$b" in *.job) ;; *) continue ;; esac; f="$d/$b"; [ -f "$f" ] && [ -r "$f" ] || continue; ' +
+  'line=$(head -c 4096 "$f" 2>/dev/null | head -n 20 | awk -F= \'function clean(v){gsub(/[^A-Za-z0-9 ._-]/,"",v);return substr(v,1,24)} function num(v){return (v ~ /^[0-9]+$/ && length(v)<=12)?v:""} {k=$1;v=substr($0,length($1)+2)} k=="name"{nm=clean(v)} k=="state"{st=v} k=="kind"{kd=v} k=="pid"{pd=num(v)} k=="start"{sr=num(v)} k=="log"{lg=v} END{if(lg !~ /^\\//||lg ~ /[|]/)lg="";print st "|" kd "|" pd "|" sr "|" nm "|" lg}\'); ' +
+  'lg=$(printf \'%s\' "$line" | awk -F\'|\' \'{print $6}\'); m=; if [ -n "$lg" ] && [ -f "$lg" ]; then m=$(stat -c %Y "$lg" 2>/dev/null || stat -f %m "$lg" 2>/dev/null); fi; case "$m" in \'\'|*[!0-9]*) m= ;; esac; q=; if [ -n "$m" ]; then q=$((n-m)); [ "$q" -lt 0 ] && q=0; fi; ' +
+  'printf \'job|%s|%s\\n\' "$(printf \'%s\' "$line" | cut -d\'|\' -f1-5)" "$q"; done; fi'
+
+export type JobRecord = { state: 'running' | 'waiting'; kind: JobKind; pid: number | null; start: number | null; name: string; noOutS: number | null }
+
+/** The records a machine printed, and its own clock when it printed them (null when it has no folder). */
+export function parseJobs(text: string): { now: number | null; recs: JobRecord[] } {
+  let now: number | null = null
+  const recs: JobRecord[] = []
+  for (const line of text.split('\n')) {
+    const f = line.trim().split('|')
+    if (f[0] === 'jobnow') {
+      const v = Number(f[1])
+      now = Number.isFinite(v) && v > 0 ? v : null
+      continue
+    }
+    if (f[0] !== 'job' || f.length < 7) continue
+    const state = f[1] === 'running' || f[1] === 'waiting' ? f[1] : null
+    if (!state) continue
+    const kind = KINDS.includes(f[2] as JobKind) ? (f[2] as JobKind) : 'lane'
+    const num = (v: string | undefined) => (v && /^\d+$/.test(v) ? Number(v) : null)
+    const name = (f[5] ?? '').replace(/[^A-Za-z0-9 ._-]/g, '').trim().slice(0, 24)
+    recs.push({ state, kind, pid: num(f[3]), start: num(f[4]), name, noOutS: num(f[6]) })
+  }
+  return { now, recs: recs.slice(0, MAX_JOBS * 2) }
 }
 
 /** `sysctl -n vm.swapusage` on a Mac, or the Swap row of `free -b`: swap in use, in GB. */
@@ -158,21 +200,71 @@ export function parseSlots(text: string): { dir: boolean; used: number } {
   return { dir: lines.includes('dir'), used: lines.filter(l => l === 'used').length }
 }
 
-export type OpsInput = { machine: string; psOut: string; slots: { dir: boolean; used: number } | null; linux: boolean; cap: number; swapGb?: number; tracker: Tracker; now: number }
+export type OpsInput = { machine: string; psOut: string; slots: { dir: boolean; used: number } | null; linux: boolean; cap: number; swapGb?: number; jobsOut?: string; tracker: Tracker; now: number }
+
+/** A waiting record older than this is a launcher that died, not a queue. */
+export const WAIT_MAX_S = 6 * 3600
+/** The idle-with-waiting condition must hold this long (two readings) before the drawer says so. */
+export const IDLE_WAIT_MIN_S = 20
 
 /** One machine's ops for its card, and the tracker to keep for the next reading. Null when the process list could not be read. */
 export function buildOps(a: OpsInput): { ops: Ops; tracker: Tracker } | null {
   if (!a.psOut.trim()) return null
-  const { seen, sims } = readProcs(a.psOut)
-  const { jobs, next } = track(a.tracker, a.machine, seen, a.now)
-  const gates = seen.filter(s => s.kind === 'gate').length
+  const { seen, sims, ages, trees } = readProcs(a.psOut)
+  const { next } = track(a.tracker, a.machine, seen, a.now)
+  const rows = seen.map(s => ({ pid: s.pid, job: jobOf(s, next[`${a.machine}:${s.kind}:${s.pid}`]!, a.now) as Job }))
+  const queue: string[] = []
+  let extraGates = 0
+  if (a.jobsOut) {
+    const { now: theirNow, recs } = parseJobs(a.jobsOut)
+    const clock = theirNow ?? Math.floor(a.now / 1000)
+    for (const r of recs) {
+      const age = r.start !== null ? Math.max(0, clock - r.start) : null
+      if (r.state === 'waiting') {
+        if (r.start === null || age === null || age > WAIT_MAX_S || !r.name) continue
+        if (queue.length < MAX_JOBS) queue.push(r.name)
+        continue
+      }
+      if (r.pid === null || !ages.has(r.pid)) continue
+      const procAge = ages.get(r.pid)!
+      // A live pid younger than the record is another program that got the number.
+      if (age !== null && procAge + 120 < age) continue
+      const root = [...trees.entries()].find(([pid, set]) => pid === r.pid || set.has(r.pid!))?.[0]
+      const hit = root !== undefined ? rows.find(x => x.pid === root) : undefined
+      if (hit) {
+        if (r.name) hit.job.name = r.name
+        if (r.noOutS !== null) hit.job.noOutS = r.noOutS
+      } else if (rows.length < MAX_JOBS) {
+        rows.push({ pid: r.pid, job: { kind: r.kind, ageS: Math.round(age ?? procAge), quietS: 0, ...(r.name ? { name: r.name } : {}), ...(r.noOutS !== null ? { noOutS: r.noOutS } : {}) } })
+        if (r.kind === 'gate') extraGates += 1
+      }
+    }
+  }
+  const jobs = rows.map(x => x.job).sort((x, y) => Math.max(y.quietS, y.noOutS ?? 0) - Math.max(x.quietS, x.noOutS ?? 0) || y.ageS - x.ageS).slice(0, MAX_JOBS)
+  const gates = seen.filter(s => s.kind === 'gate').length + extraGates
   // A Mac keeps its slots as folders; the PC has none, so a gate in flight is a slot in use.
   const slots = a.slots?.dir ? { used: a.slots.used, cap: a.cap } : a.linux ? { used: gates, cap: a.cap } : undefined
-  return { ops: { jobs, ...(slots ? { slots } : {}), sims, ...(a.swapGb !== undefined ? { swapGb: a.swapGb } : {}) }, tracker: next }
+  // Free slot with work waiting: remember when that began so one reading cannot flap the banner.
+  const idleKey = `${a.machine}:idle:0`
+  const idle = !!slots && slots.used < slots.cap && queue.length > 0
+  const tracker: Tracker = { ...next }
+  let idleWaitS = 0
+  if (idle) {
+    const was = a.tracker[idleKey]
+    const since = was ? was.since : a.now
+    tracker[idleKey] = { cpu: 0, n: 0, age: 0, since }
+    idleWaitS = Math.max(0, Math.floor((a.now - since) / 1000))
+  }
+  return { ops: { jobs, ...(slots ? { slots } : {}), ...(queue.length ? { queue } : {}), ...(idle ? { idleWaitS } : {}), sims, ...(a.swapGb !== undefined ? { swapGb: a.swapGb } : {}) }, tracker }
 }
 
 const KINDS: JobKind[] = ['gate', 'lane', 'build', 'test']
 const nonNeg = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e8
+
+/** A label from outside: letters, digits, space . _ - and at most 24 of them. */
+function cleanName(v: unknown): string {
+  return typeof v === 'string' ? v.replace(/[^A-Za-z0-9 ._-]/g, '').trim().slice(0, 24) : ''
+}
 
 /** A card's ops from outside: anything off is dropped, the list is capped, and unknown fields are ignored. */
 export function cleanOps(raw: any): Ops | undefined {
@@ -182,8 +274,16 @@ export function cleanOps(raw: any): Ops | undefined {
     out.jobs = raw.jobs
       .filter((j: any) => j && KINDS.includes(j.kind) && nonNeg(j.ageS) && nonNeg(j.quietS))
       .slice(0, MAX_JOBS)
-      .map((j: any) => ({ kind: j.kind, ageS: Math.round(j.ageS), quietS: Math.round(j.quietS) }))
+      .map((j: any) => {
+        const name = cleanName(j.name)
+        return { kind: j.kind, ageS: Math.round(j.ageS), quietS: Math.round(j.quietS), ...(name ? { name } : {}), ...(nonNeg(j.noOutS) ? { noOutS: Math.round(j.noOutS) } : {}) }
+      })
   }
+  if (Array.isArray(raw.queue)) {
+    const q = raw.queue.map(cleanName).filter((x: string) => x).slice(0, MAX_JOBS)
+    if (q.length) out.queue = q
+  }
+  if (nonNeg(raw.idleWaitS)) out.idleWaitS = Math.round(raw.idleWaitS)
   if (raw.slots && nonNeg(raw.slots.used) && nonNeg(raw.slots.cap) && raw.slots.cap >= 1) out.slots = { used: Math.min(99, Math.round(raw.slots.used)), cap: Math.min(99, Math.round(raw.slots.cap)) }
   if (raw.sims && nonNeg(raw.sims.booted) && nonNeg(raw.sims.orphans)) out.sims = { booted: Math.min(99, Math.round(raw.sims.booted)), orphans: Math.min(999, Math.round(raw.sims.orphans)) }
   if (nonNeg(raw.swapGb)) out.swapGb = raw.swapGb
@@ -197,6 +297,15 @@ export function span(s: number): string {
   if (m < 60) return `${m} min`
   const hrs = Math.floor(m / 60)
   return m % 60 ? `${hrs} h ${m % 60} min` : `${hrs} h`
+}
+
+/** The job's label: the launcher's name for it when it gave one, else its kind. */
+export const jobLabel = (j: Job): string => j.name || JOB_NAME[j.kind]
+
+/** Why a job looks stuck, or null. Seconds since the job's log last grew win when the launcher gave a log; otherwise it is a tree with no CPU. */
+export function stuckText(j: Job): string | null {
+  if (j.noOutS !== undefined) return j.noOutS >= STUCK_S ? `no output ${span(j.noOutS)}` : null
+  return j.quietS >= STUCK_S ? `no CPU ${span(j.quietS)}` : null
 }
 
 export const JOB_NAME: Record<JobKind, string> = { gate: 'gate', lane: 'Codex lane', build: 'build', test: 'tests' }

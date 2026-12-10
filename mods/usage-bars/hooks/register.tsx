@@ -13,7 +13,7 @@ import { scanUsage } from './usage'
 import { parseTop, PS_TOP } from './load'
 import { gaugeFor } from './gauge'
 import { askOverSsh, CARD_DIR, parseConfig, readCards, roster, STALE_MS } from './machines'
-import { buildOps, DEFAULT_CAP, DEFAULT_WATCH, mergeTracker, parseSlots, parseSwapGb, parseTracker, PS_OPS, SLOTS_SH } from './ops'
+import { buildOps, DEFAULT_CAP, DEFAULT_WATCH, mergeTracker, parseSlots, parseSwapGb, parseTracker, JOBS_SH, PS_OPS, SLOTS_SH } from './ops'
 import type { Ops, Tracker } from './ops'
 import type { Card, MachinesConfig } from './machines'
 import type { Top } from './load'
@@ -63,12 +63,12 @@ function withTracker<T>($: any, fn: (t: Tracker) => Promise<{ value: T; tracker:
 const capFor = (name: string) => config?.caps?.[name] ?? DEFAULT_CAP
 
 /** This Mac's own jobs, slots, simulators and swap, for its card. */
-async function localOps($: any, psOut: string, slotsOut: string, swap: string): Promise<Ops | undefined> {
+async function localOps($: any, psOut: string, slotsOut: string, swap: string, jobsOut: string): Promise<Ops | undefined> {
   const name = config?.name
   if (!name) return undefined
   const now = await $.clock.now()
   return withTracker($, t => {
-    const built = buildOps({ machine: name, psOut, slots: parseSlots(slotsOut), linux: false, cap: capFor(name), swapGb: parseSwapGb(swap), tracker: t, now })
+    const built = buildOps({ machine: name, psOut, slots: parseSlots(slotsOut), linux: false, cap: capFor(name), swapGb: parseSwapGb(swap), jobsOut, tracker: t, now })
     return { value: built?.ops, tracker: built?.tracker ?? t }
   })
 }
@@ -80,13 +80,14 @@ async function pollSystem($: any) {
   try {
     if (!cores) cores = Number((await run($, ['sysctl', '-n', 'hw.ncpu'])).trim()) || 0
     if (!memoryBytes) memoryBytes = Number((await run($, ['sysctl', '-n', 'hw.memsize'])).trim()) || 0
-    const [ps, pressure, top, opsPs, slotsOut, swap] = await Promise.all([
+    const [ps, pressure, top, opsPs, slotsOut, swap, jobsOut] = await Promise.all([
       run($, ['ps', '-A', '-o', '%cpu=']),
       run($, ['memory_pressure', '-Q']),
       run($, PS_TOP),
       run($, PS_OPS),
       run($, ['sh', '-c', SLOTS_SH]),
-      run($, ['sysctl', '-n', 'vm.swapusage'])
+      run($, ['sysctl', '-n', 'vm.swapusage']),
+      run($, ['sh', '-c', JOBS_SH])
     ])
     // macOS keeps user files on the Data volume; `/` is the sealed system snapshot.
     const df = (await run($, ['df', '-k', '/System/Volumes/Data'])) || (await run($, ['df', '-k', '/']))
@@ -102,7 +103,7 @@ async function pollSystem($: any) {
       drives
     }
     await update($, system, () => s)
-    const ops = await localOps($, opsPs, slotsOut, swap)
+    const ops = await localOps($, opsPs, slotsOut, swap, jobsOut)
     await shareLoad($, s, ops)
   } finally {
     polling = false

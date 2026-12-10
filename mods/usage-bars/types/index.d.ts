@@ -14,9 +14,10 @@ export type LoadShares = { test: number; codex: number; build: number; claude: n
 export type LoadTop = { cpu: LoadShares; mem: LoadShares }
 export type Drive = { name: string; freeGb: number; totalGb: number }
 export type JobKind = 'gate' | 'lane' | 'build' | 'test'
-export type Job = { kind: JobKind; ageS: number; quietS: number }
+/** `quietS`: seconds with no CPU. `name` and `noOutS` (seconds since the job's log last grew) come from the lane launchers' job records. */
+export type Job = { kind: JobKind; ageS: number; quietS: number; name?: string; noOutS?: number }
 /** What a machine is running: jobs (with how long each has done nothing), test slots, simulators and swap. */
-export type Ops = { jobs?: Job[]; slots?: { used: number; cap: number }; sims?: { booted: number; orphans: number }; swapGb?: number }
+export type Ops = { jobs?: Job[]; queue?: string[]; idleWaitS?: number; slots?: { used: number; cap: number }; sims?: { booted: number; orphans: number }; swapGb?: number }
 export type MachineRow = { name: string; ops?: Ops; drives?: Drive[]; cpu: number | null; memory: number | null; disk: number | null; at: number | null; diskFreeGb?: number | null; top?: LoadTop | null }
 
 export type Segment = { name: string; tokens: number; kind: 'used' | 'free' | 'buffer' | 'deferred' }

@@ -5,7 +5,7 @@ import { MIN_DRIVE_GB, parseCpu, parseDisk, parseDrives, parseMemory } from './s
 import type { Drive } from '../types'
 import { parseTop } from './load'
 import type { Top } from './load'
-import { buildOps, cleanOps, DEFAULT_CAP, parseSlots, parseSwapGb, SLOTS_SH } from './ops'
+import { buildOps, cleanOps, DEFAULT_CAP, JOBS_SH, parseSlots, parseSwapGb, SLOTS_SH } from './ops'
 import type { Ops, Tracker } from './ops'
 
 export type Card = {
@@ -106,7 +106,7 @@ const TOP = `ps -A -ww -o %cpu=,rss=,command= | cut -c1-120 | awk '$1>=0.2||$2>=
 // Every process with its parent, age and CPU time; the command stays only on lines that could be a job or a simulator.
 // The bracketed first letters keep this script from matching itself in the list it prints.
 const OPS = `ps -A -ww -o pid=,ppid=,etime=,time=,command= | cut -c1-200 | awk '{if($0~/[g]ate[.]sh|[c]odex|[x]codebuild|[j]est|[p]ytest|[v]itest|[t]est-slot|[l]aunchd_sim|Sim[A-Za-z]*Processor/)print;else print $1,$2,$3,$4,"-"}'`
-export const REMOTE = ['if [ "$(uname)" = Darwin ]; then', `echo @cores; sysctl -n hw.ncpu; echo @memsize; sysctl -n hw.memsize; echo @ps; ps -A -o %cpu=; echo @pressure; memory_pressure -Q; echo @swap; sysctl -n vm.swapusage; echo @df; df -k /System/Volumes/Data; echo @top; ${TOP}; echo @vols; df -k | grep ' /Volumes/' || true; echo @ops; ${OPS}; echo @slots; ${SLOTS_SH};`, 'else', `echo @cores; nproc; echo @stat; head -1 /proc/stat; sleep 1; head -1 /proc/stat; echo @free; free -b; echo @df; df -kP /; echo @top; ${TOP}; echo @vols; df -kP | grep -E ' /(media|mnt|run/media)/' || true; echo @ops; ${OPS};`, 'fi'].join(' ')
+export const REMOTE = ['if [ "$(uname)" = Darwin ]; then', `echo @cores; sysctl -n hw.ncpu; echo @memsize; sysctl -n hw.memsize; echo @ps; ps -A -o %cpu=; echo @pressure; memory_pressure -Q; echo @swap; sysctl -n vm.swapusage; echo @df; df -k /System/Volumes/Data; echo @top; ${TOP}; echo @vols; df -k | grep ' /Volumes/' || true; echo @ops; ${OPS}; echo @slots; ${SLOTS_SH}; echo @jobs; ${JOBS_SH};`, 'else', `echo @cores; nproc; echo @stat; head -1 /proc/stat; sleep 1; head -1 /proc/stat; echo @free; free -b; echo @df; df -kP /; echo @top; ${TOP}; echo @vols; df -kP | grep -E ' /(media|mnt|run/media)/' || true; echo @ops; ${OPS}; echo @jobs; ${JOBS_SH};`, 'fi'].join(' ')
 
 function sections(out: string): Record<string, string> {
   const s: Record<string, string> = {}
@@ -157,7 +157,7 @@ export function parseRemote(name: string, out: string, now: number, ctx?: OpsCtx
   const top = s.top !== undefined ? parseTop(s.top, cores, total) : null
   const drives = parseDrives(s.vols ?? '')
   const linux = s.stat !== undefined
-  const built = s.ops !== undefined ? buildOps({ machine: name, psOut: s.ops, slots: s.slots !== undefined ? parseSlots(s.slots) : null, linux, cap: ctx?.cap ?? DEFAULT_CAP, swapGb: parseSwapGb(`${s.swap ?? ''}${linux ? s.free ?? '' : ''}`), tracker: ctx?.tracker ?? {}, now }) : null
+  const built = s.ops !== undefined ? buildOps({ machine: name, psOut: s.ops, slots: s.slots !== undefined ? parseSlots(s.slots) : null, linux, cap: ctx?.cap ?? DEFAULT_CAP, swapGb: parseSwapGb(`${s.swap ?? ''}${linux ? s.free ?? '' : ''}`), ...(s.jobs !== undefined ? { jobsOut: s.jobs } : {}), tracker: ctx?.tracker ?? {}, now }) : null
   if (built && ctx) ctx.tracker = built.tracker
   return { name, at: now, cpu, memory, disk: parseDisk(s.df ?? ''), ...(top ? { top } : {}), ...(drives.length ? { drives } : {}), ...(built ? { ops: built.ops } : {}) }
 }

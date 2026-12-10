@@ -294,7 +294,7 @@ import type { MachineRow, Spend, System } from '../types'
 export type { MachineRow }
 import { ring } from './system'
 import { KINDS, KIND_NAME, LOAD_COLOR, scaled } from './load'
-import { DEFAULT_WATCH, JOB_NAME, span, STUCK_S } from './ops'
+import { DEFAULT_WATCH, IDLE_WAIT_MIN_S, jobLabel, span, stuckText } from './ops'
 import type { Kind, Shares } from './load'
 
 /** One ring per machine: how busy it is now, or off when its last reading is too old. */
@@ -528,10 +528,16 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
   let cursor = PAD / 2
   // Unreachable machines get one red banner, never mixed into anything else.
   const down = rows.filter(r => state(r) === 'down')
-  if (down.length) {
-    const text = [...down.slice(0, 2).map(r => `${r.name} unreachable for ${quiet(now - r.at!)}`), ...(down.length > 2 ? [`+${down.length - 2} more`] : [])].join(', ')
-    parts.push(`<rect x="${PAD}" y="${cursor}" width="${width - PAD * 2}" height="20" rx="6" fill="rgba(247,118,142,0.16)"/><text x="${PAD + 9}" y="${cursor + 14}" font-size="10.5" fill="${RED}">${esc(fit(text, width - PAD * 2 - 18, 10.5))}</text>`)
+  // Otherwise, a machine with a free slot and work waiting for it gets one amber banner (and only after two readings, so a job handing over to the next never flaps it).
+  const idle = upRows.filter(r => (r.ops?.idleWaitS ?? 0) >= IDLE_WAIT_MIN_S && (r.ops?.queue?.length ?? 0) > 0)
+  const banner = (text: string, color: string, tint: string) => {
+    parts.push(`<rect x="${PAD}" y="${cursor}" width="${width - PAD * 2}" height="20" rx="6" fill="${tint}"/><text x="${PAD + 9}" y="${cursor + 14}" font-size="10.5" fill="${color}">${esc(fit(text, width - PAD * 2 - 18, 10.5))}</text>`)
     cursor += 28
+  }
+  if (down.length) {
+    banner([...down.slice(0, 2).map(r => `${r.name} unreachable for ${quiet(now - r.at!)}`), ...(down.length > 2 ? [`+${down.length - 2} more`] : [])].join(', '), RED, 'rgba(247,118,142,0.16)')
+  } else if (idle.length) {
+    banner([...idle.slice(0, 2).map(r => `${r.name} has a free slot, ${r.ops!.queue!.length} waiting`), ...(idle.length > 2 ? [`+${idle.length - 2} more`] : [])].join(', '), AMBER, 'rgba(224,175,104,0.16)')
   }
 
   // Geometry. Wide: name, CPU bar, memory bar, disk. Narrow: the same on two lines.
@@ -580,7 +586,8 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
   const flow = (items: { text: string; color: string }[], x0: number, y: number, room: number) => {
     const lines: { text: string; color: string }[][] = []
     let used = 0
-    for (const it of items) {
+    for (const raw of items) {
+      const it = { ...raw, text: fit(raw.text, room - 4, 10) }
       const w = textWidth(it.text) + textWidth(' \u00b7 ')
       if (lines.length && used + w <= room) { lines[lines.length - 1]!.push(it); used += w } else { lines.push([it]); used = w }
     }
@@ -628,10 +635,12 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
       const items: { text: string; color: string }[] = []
       const jobs = r.ops?.jobs ?? []
       jobs.slice(0, 3).forEach(j => {
-        const stuck = j.quietS >= STUCK_S
-        items.push({ text: stuck ? `! ${JOB_NAME[j.kind]} \u00b7 no CPU ${span(j.quietS)}` : `${JOB_NAME[j.kind]} \u00b7 ${span(j.ageS)}`, color: stuck ? AMBER : INK })
+        const stuck = stuckText(j)
+        items.push({ text: stuck ? `! ${jobLabel(j)} \u00b7 ${stuck}` : `${jobLabel(j)} \u00b7 ${span(j.ageS)}`, color: stuck ? AMBER : INK })
       })
       if (jobs.length > 3) items.push({ text: `+${jobs.length - 3} more`, color: FAINT })
+      const queue = r.ops?.queue ?? []
+      if (queue.length) items.push({ text: `waiting: ${queue.slice(0, 3).join(', ')}${queue.length > 3 ? `, +${queue.length - 3} more` : ''}`, color: FAINT })
       if (lowMem) items.push({ text: `! free ${Math.round(100 - r.memory!)}%, under the ${MEM_FLOOR_FREE}% floor`, color: AMBER })
       if ((r.ops?.swapGb ?? 0) > 1) items.push({ text: `swap ${r.ops!.swapGb!.toFixed(1)} GB`, color: FAINT })
       const sims = r.ops?.sims
@@ -684,12 +693,13 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
     const total = diskTotalGb(r.disk, r.diskFreeGb)
     const level = r.diskFreeGb != null ? diskLevel(r.diskFreeGb, total) : 'ok'
     const disk = r.diskFreeGb != null ? `${total === null ? freeText(r.diskFreeGb) : freeOf(r.diskFreeGb, total) + ' free'}${level === 'ok' ? '' : `, ${level}`}` : p(r.disk)
-    const jobs = (r.ops?.jobs ?? []).slice(0, 3).map(j => `${JOB_NAME[j.kind]} ${span(j.ageS)}${j.quietS >= STUCK_S ? `, no CPU ${span(j.quietS)}` : ''}`)
+    const jobs = (r.ops?.jobs ?? []).slice(0, 3).map(j => `${jobLabel(j)} ${span(j.ageS)}${stuckText(j) ? `, ${stuckText(j)}` : ''}`)
+    const waiting = r.ops?.queue?.length ? `, ${r.ops.queue.length} waiting${(r.ops.idleWaitS ?? 0) >= IDLE_WAIT_MIN_S ? ' with a free slot' : ''}` : ''
     const slots = r.ops?.slots ? `, test slots ${r.ops.slots.used} of ${r.ops.slots.cap} in use` : ''
     const memLow = r.memory !== null && 100 - r.memory < MEM_FLOOR_FREE ? `, memory low, ${Math.round(100 - r.memory)}% free` : ''
     const swap = (r.ops?.swapGb ?? 0) > 1 ? `, swap ${r.ops!.swapGb!.toFixed(1)} GB in use` : ''
     const sims = r.ops?.sims && (r.ops.sims.booted > 0 || r.ops.sims.orphans > 0) ? `, ${r.ops.sims.booted} simulators booted, ${r.ops.sims.orphans} leftover sim processes` : ''
-    return `${r.name} CPU ${p(r.cpu)}${who(r.cpu, r.top?.cpu)}, memory ${p(r.memory)}${who(r.memory, r.top?.mem)}, disk ${disk}${memLow}${swap}${sims}${slots}${jobs.length ? `, running ${jobs.join(' and ')}` : ''}`
+    return `${r.name} CPU ${p(r.cpu)}${who(r.cpu, r.top?.cpu)}, memory ${p(r.memory)}${who(r.memory, r.top?.mem)}, disk ${disk}${memLow}${swap}${sims}${slots}${waiting}${jobs.length ? `, running ${jobs.join(' and ')}` : ''}`
   }).join('; ') || 'No machines yet'
   return { source: svgOpen(width, height, scale, 12) + parts.join('') + '</svg>', alt, width: maxWidth, height: height * scale }
 }
