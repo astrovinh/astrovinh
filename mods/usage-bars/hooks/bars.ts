@@ -537,7 +537,7 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
   if (down.length) {
     banner([...down.slice(0, 2).map(r => `${r.name} unreachable for ${quiet(now - r.at!)}`), ...(down.length > 2 ? [`+${down.length - 2} more`] : [])].join(', '), RED, 'rgba(247,118,142,0.16)')
   } else if (idle.length) {
-    banner([...idle.slice(0, 2).map(r => `${r.name} has a free slot, ${r.ops!.queue!.length} waiting`), ...(idle.length > 2 ? [`+${idle.length - 2} more`] : [])].join(', '), AMBER, 'rgba(224,175,104,0.16)')
+    banner([...idle.slice(0, 2).map(r => `${r.name} has a free slot, ${r.ops!.queue!.length} job${r.ops!.queue!.length > 1 ? 's' : ''} waiting`), ...(idle.length > 2 ? [`+${idle.length - 2} more`] : [])].join(', '), AMBER, 'rgba(224,175,104,0.16)')
   }
 
   // Geometry. Wide: name, CPU bar, memory bar, disk. Narrow: the same on two lines.

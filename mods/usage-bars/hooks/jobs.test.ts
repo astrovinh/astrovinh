@@ -152,8 +152,9 @@ test('J19 to J21 a named job reads by its name, no output is amber and says so, 
 
 test('J22 to J25 an idle slot with work waiting is one amber banner; a full queue or an unknown slot count is not', () => {
   const idle = (extra: object, slots: any = { used: 1, cap: 2 }) => draw([{ name: 'PC', ...base, ops: { slots, queue: ['a', 'b'], idleWaitS: IDLE_WAIT_MIN_S, ...extra } }])
-  expect(idle({}).source).toContain('>PC has a free slot, 2 waiting</text>')
+  expect(idle({}).source).toContain('>PC has a free slot, 2 jobs waiting</text>')
   expect(idle({}).source).toContain(AMBER)
+  expect(draw([{ name: 'PC', ...base, ops: { slots: { used: 1, cap: 2 }, queue: ['a'], idleWaitS: IDLE_WAIT_MIN_S } }]).source).toContain('>PC has a free slot, 1 job waiting</text>')
   expect(idle({ idleWaitS: IDLE_WAIT_MIN_S - 1 }).source).not.toContain('free slot')
   expect(idle({ idleWaitS: undefined }).source).not.toContain('free slot')
   expect(draw([{ name: 'PC', ...base, ops: { slots: { used: 2, cap: 2 }, queue: ['a'] } }]).source).not.toContain('free slot')
