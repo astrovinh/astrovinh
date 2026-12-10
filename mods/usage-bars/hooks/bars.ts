@@ -294,6 +294,7 @@ import type { MachineRow, Spend, System } from '../types'
 export type { MachineRow }
 import { ring } from './system'
 import { KINDS, KIND_NAME, LOAD_COLOR, scaled } from './load'
+import { DEFAULT_WATCH, JOB_NAME, span, STUCK_S } from './ops'
 import type { Kind, Shares } from './load'
 
 /** One ring per machine: how busy it is now, or off when its last reading is too old. */
@@ -455,9 +456,14 @@ export function ago(ms: number): string {
 }
 
 
-/** Disk is shown as the space left: red under 15 GB, amber under 60 GB. */
-export function diskLevel(freeGb: number): 'low' | 'tight' | 'ok' {
-  return freeGb < 15 ? 'low' : freeGb < 60 ? 'tight' : 'ok'
+/** Disk is shown as the space left. Red under 40 GB or under 15% free; amber under 60 GB. */
+export const DISK_FLOOR_GB = 40
+export const DISK_FLOOR_PCT = 15
+export function diskLevel(freeGb: number, totalGb?: number | null): 'low' | 'tight' | 'ok' {
+  const pct = totalGb && totalGb > 0 ? (freeGb / totalGb) * 100 : null
+  if (freeGb < DISK_FLOOR_GB || (pct !== null && pct < DISK_FLOOR_PCT)) return 'low'
+  if (freeGb < DISK_FLOOR_GB * 1.5) return 'tight'
+  return 'ok'
 }
 export function freeText(gb: number): string {
   return gb >= 1000 ? `${(gb / 1000).toFixed(1)} TB free` : gb >= 10 ? `${Math.round(gb)} GB free` : `${gb.toFixed(1)} GB free`
@@ -471,107 +477,180 @@ const num = (gb: number) => (gb >= 10 ? String(Math.round(gb)) : gb.toFixed(1))
 export function freeOf(freeGb: number, totalGb: number): string {
   return totalGb >= 1000 ? `${num(freeGb)} GB / ${(totalGb / 1000).toFixed(1)} TB` : `${num(freeGb)} / ${num(totalGb)} GB`
 }
-/** The longest wording that fits `room` (css px at 11px type): both numbers with the word, both numbers, then free space alone. */
+/** Compact drive size: "1.1 / 2.0 TB" once the drive passes a terabyte, else "218 / 500 GB". */
+function driveOf(freeGb: number, totalGb: number): string {
+  if (totalGb < 1000) return `${num(freeGb)} / ${num(totalGb)} GB`
+  return freeGb >= 1000 ? `${(freeGb / 1000).toFixed(1)} / ${(totalGb / 1000).toFixed(1)} TB` : `${num(freeGb)} GB / ${(totalGb / 1000).toFixed(1)} TB`
+}
+/** The longest wording that fits `room` (css px at 11px type): both numbers, then free space alone. */
 function diskLabel(r: MachineRow, room: number): string {
   const free = r.diskFreeGb!
-  const level = diskLevel(free)
-  const word = level === 'ok' ? '' : ` ${level}`
   const total = diskTotalGb(r.disk, free)
-  const options = [...(total === null ? [] : [freeOf(free, total) + word, freeOf(free, total)]), freeText(free) + word, freeText(free)]
+  const options = [...(total === null ? [] : [freeOf(free, total)]), freeText(free)]
   return options.find(o => textWidth(o) * 1.1 <= room) ?? options[options.length - 1]!
 }
 const DISK_COLOR = { low: '#f7768e', tight: '#e0af68', ok: INK }
+const GREEN = '#9ece6a'
+const RED = '#f7768e'
+const AMBER = '#e0af68'
+/** A machine silent this long is unreachable: red, not just grey. */
+export const UNREACHABLE_MS = 120_000
+/** Memory is judged by what is left: under this share free is amber. */
+export const MEM_FLOOR_FREE = 35
 
-/** The All drawer: each machine on one line with CPU and memory bars colored by what uses them, the disk as space left, and when it last reported. */
-export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxWidth: number, stale: number): Card {
+/**
+ * The All drawer: each machine as a dot, its name, CPU and memory bars colored by what uses them, the disk as free / size,
+ * then what it is doing (jobs, slots, simulators, low drives). One row per machine when wide, two lines when narrow.
+ */
+export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxWidth: number, stale: number, watch: string[] = DEFAULT_WATCH): Card {
   const width = maxWidth / scale
-  const nameW = 64
-  const seenW = 74
-  const cols = ['CPU', 'Memory', 'Disk']
-  const colW = Math.max(30, (width - PAD * 2 - nameW - seenW) / 3)
-  // Narrow drawers use two lines per machine and one header: the name with its disk (or when it went quiet), then the CPU and memory bars.
   const compact = width < 400
-  const rowH = compact ? 40 : 22
-  const top = PAD + 14
-  const parts: string[] = [`<line x1="${PAD}" y1="1" x2="${width - PAD}" y2="1" stroke="${TRACK}"/>`]
-  const half = (width - PAD * 2 - 12) / 2
-  if (compact) {
-    parts.push(`<text x="${PAD}" y="${top}" font-size="11" fill="${FAINT}">CPU</text><text x="${PAD + half + 12}" y="${top}" font-size="11" fill="${FAINT}">Memory</text>`)
-  } else cols.forEach((c, i) => parts.push(`<text x="${PAD + nameW + i * colW}" y="${top}" font-size="11" fill="${FAINT}">${c}</text>`))
+  const MB = 5
+  const parts: string[] = []
   const seenKinds = new Set<Kind>()
-  const isOff = (r: MachineRow) => r.at === null || now - r.at > stale
-  /** One bar: a track, then the colored shares drawn longest first so each rounded end sits on the one before. */
-  const bar = (x: number, y: number, w: number, v: number | null, shares: Shares | undefined) => {
-    parts.push(`<rect x="${x}" y="${y + 3}" width="${w}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${TRACK}"/>`)
-    if (v === null || v <= 0) return
-    const segs = shares ? scaled(shares, v) : []
-    if (!segs.length) {
-      parts.push(`<rect x="${x}" y="${y + 3}" width="${Math.max(BAR_H, (w * v) / 100)}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${severityColor(v)}"/>`)
-      return
-    }
-    let end = 0
-    const ends = segs.map(g => { end += g.pct; return { kind: g.kind, end } })
-    for (const g of ends.reverse()) {
-      seenKinds.add(g.kind)
-      parts.push(`<rect x="${x}" y="${y + 3}" width="${Math.max(BAR_H, (w * g.end) / 100)}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${LOAD_COLOR[g.kind]}"/>`)
-    }
+  const age = (r: MachineRow) => (r.at === null ? null : now - r.at)
+  const state = (r: MachineRow): 'none' | 'up' | 'off' | 'down' => {
+    const a = age(r)
+    return a === null ? 'none' : a >= UNREACHABLE_MS && a > stale ? 'down' : a > stale ? 'off' : 'up'
   }
-  // A machine with drives plugged in gets one more small line for them.
-  const driveRoom = width - PAD * 2 - (compact ? 0 : nameW)
-  /** Each drive as "T7 412 / 931 GB", on a grid of equal columns so wrapped lines line up. */
-  const driveLines = (r: MachineRow) => {
-    const out: { text: string; x: number; line: number; color: string }[] = []
-    if (isOff(r)) return { out, lines: 0 }
-    const list = [...(r.drives ?? [])].sort((a, b) => a.name.localeCompare(b.name)).map(d => ({ d, text: `${d.name} ${freeOf(d.freeGb, d.totalGb)}` }))
-    if (!list.length) return { out, lines: 0 }
-    const colW = Math.max(...list.map(i => textWidth(i.text))) + 12
-    const perLine = Math.max(1, Math.floor((driveRoom + 12) / colW))
-    list.forEach(({ d, text }, i) => {
-      const level = diskLevel(d.freeGb)
-      out.push({ text, x: (i % perLine) * colW, line: Math.floor(i / perLine), color: level === 'ok' ? FAINT : DISK_COLOR[level] })
-    })
-    return { out, lines: Math.ceil(list.length / perLine) }
+  const quiet = (ms: number) => ago(ms).replace(/ ago$/, '')
+  const upRows = rows.filter(r => state(r) === 'up')
+  const watched = (name: string) => watch.some(w => w.toLowerCase() === name.toLowerCase())
+
+  let cursor = PAD / 2
+  // Unreachable machines get one red banner, never mixed into anything else.
+  const down = rows.filter(r => state(r) === 'down')
+  if (down.length) {
+    const text = [...down.slice(0, 2).map(r => `${r.name} unreachable ${quiet(now - r.at!)}`), ...(down.length > 2 ? [`+${down.length - 2} more`] : [])].join(', ')
+    parts.push(`<rect x="${PAD}" y="${cursor}" width="${width - PAD * 2}" height="20" rx="6" fill="rgba(247,118,142,0.16)"/><text x="${PAD + 9}" y="${cursor + 14}" font-size="10.5" fill="${RED}">${esc(text)}</text>`)
+    cursor += 28
   }
-  const extra = (r: MachineRow) => driveLines(r).lines * 12
-  let cursor = top + 10
-  rows.forEach(r => {
+
+  // Geometry. Wide: name, CPU bar, memory bar, disk. Narrow: the same on two lines.
+  const chipText = (r: MachineRow) => (r.ops?.slots ? `${r.ops.slots.used}/${r.ops.slots.cap}` : '')
+  const chipW = (r: MachineRow) => (chipText(r) ? textWidth(chipText(r)) * 0.95 + 12 : 0)
+  const nameBlock = 13 + Math.max(0, ...rows.map(r => textWidth(r.name) * 1.3 + (chipW(r) ? chipW(r) + 8 : 0))) + 10
+  const diskTexts = upRows.filter(r => r.diskFreeGb != null).map(r => diskLabel(r, 9999))
+  const diskW = Math.min(width * 0.34, Math.max(60, ...diskTexts.map(t => textWidth(t) * 1.1)) + 6)
+  const pctW = 34
+  const half = (width - PAD * 2 - 16) / 2
+  const cx = PAD + nameBlock
+  const barW = compact ? half - pctW + 4 : Math.max(24, (width - PAD - cx - diskW - 2 * pctW - 14) / 2)
+  const mx = compact ? PAD + half + 16 : cx + barW + pctW + 14
+  const colHead = (x: number, t: string, anchor = 'start') => `<text x="${x}" y="${cursor + 9}" text-anchor="${anchor}" font-size="9" letter-spacing="0.9" fill="${FAINT}">${t}</text>`
+  const rightHead = compact ? 'FREE / SIZE' : 'DISK FREE / SIZE'
+  const rightHeadW = rightHead.length * 6.4
+  parts.push(colHead(compact ? PAD : cx, 'CPU') + colHead(mx, 'MEMORY'))
+  const headFits = mx + 6 * 7 + 10 < width - PAD - rightHeadW
+  if (headFits) parts.push(colHead(width - PAD, rightHead, 'end'))
+  cursor += 14
+  if (!headFits) {
+    parts.push(colHead(width - PAD, rightHead, 'end'))
+    cursor += 12
+  }
+  cursor += 6
+
+  /** One bar: a track, then the colored shares drawn longest first so each rounded end sits on the one before; an optional tick marks a floor. */
+  const bar = (x: number, y: number, w: number, v: number | null, shares: Shares | undefined, tickAt?: number, tickColor?: string) => {
+    parts.push(`<rect x="${x}" y="${y}" width="${w}" height="${MB}" rx="${MB / 2}" fill="${TRACK}"/>`)
+    if (v !== null && v > 0) {
+      const segs = shares ? scaled(shares, v) : []
+      if (!segs.length) parts.push(`<rect x="${x}" y="${y}" width="${Math.max(MB, (w * v) / 100)}" height="${MB}" rx="${MB / 2}" fill="${severityColor(v)}"/>`)
+      else {
+        let end = 0
+        const ends = segs.map(g => { end += g.pct; return { kind: g.kind, end } })
+        for (const g of ends.reverse()) {
+          seenKinds.add(g.kind)
+          parts.push(`<rect x="${x}" y="${y}" width="${Math.max(MB, (w * g.end) / 100)}" height="${MB}" rx="${MB / 2}" fill="${LOAD_COLOR[g.kind]}"/>`)
+        }
+      }
+    }
+    if (tickAt !== undefined) parts.push(`<line x1="${x + (w * tickAt) / 100}" y1="${y - 2.5}" x2="${x + (w * tickAt) / 100}" y2="${y + MB + 2.5}" stroke="${tickColor ?? INK}" stroke-width="1"/>`)
+  }
+  /** Items flow left to right and wrap inside `room`; each line is 13 px. Returns the lines used. */
+  const flow = (items: { text: string; color: string }[], x0: number, y: number, room: number) => {
+    let x = x0
+    let line = 0
+    for (const it of items) {
+      const w = textWidth(it.text) * 1.0
+      if (x > x0 && x + w > x0 + room) { x = x0; line += 1 }
+      parts.push(`<text x="${x}" y="${y + line * 13}" font-size="10" fill="${it.color}">${esc(it.text)}</text>`)
+      x += w + 16
+    }
+    return items.length ? line + 1 : 0
+  }
+  const indent = PAD + 13
+  const room = width - indent - PAD
+
+  rows.forEach((r, i) => {
+    const st = state(r)
+    const up = st === 'up'
     const y = cursor
-    cursor += rowH + extra(r)
-    const off = isOff(r)
-    parts.push(`<text x="${PAD}" y="${y + 9}" text-anchor="start" font-size="12" fill="${off ? FAINT : INK}">${esc(r.name)}</text>`)
-    ;[{ v: r.cpu, s: r.top?.cpu }, { v: r.memory, s: r.top?.mem }].forEach(({ v, s }, i) => {
-      const x = compact ? PAD + i * (half + 12) : PAD + nameW + i * colW
-      const w = compact ? half - 32 : colW - 38
-      const by = compact ? y + 16 : y
-      bar(x, by, w, off ? null : v, s)
-      if (!off && v !== null) parts.push(`<text x="${x + w + 5}" y="${by + 8}" font-size="10" fill="${FAINT}">${Math.round(v)}%</text>`)
+    if (i) parts.push(`<line x1="${PAD}" y1="${y - 8}" x2="${width - PAD}" y2="${y - 8}" stroke="${TRACK}" stroke-width="0.6"/>`)
+    const dot = st === 'up' ? GREEN : st === 'down' ? RED : FAINT
+    parts.push(`<circle cx="${PAD + 3}" cy="${y + 8}" r="3" fill="${dot}"/>`)
+    parts.push(`<text x="${indent}" y="${y + 12}" font-size="13" font-weight="600" fill="${up || st === 'down' ? INK : FAINT}">${esc(r.name)}</text>`)
+    if (up && chipText(r)) {
+      const cxp = indent + textWidth(r.name) * 1.3 + 8
+      parts.push(`<rect x="${cxp}" y="${y + 2}" width="${chipW(r)}" height="14" rx="7" fill="${TRACK}"/><text x="${cxp + chipW(r) / 2}" y="${y + 12.2}" text-anchor="middle" font-size="9.5" fill="${INK}">${chipText(r)}</text>`)
+    }
+    // Right end: the disk as free / size, or why there is none.
+    const right = width - PAD
+    if (up && r.diskFreeGb != null) {
+      const total = diskTotalGb(r.disk, r.diskFreeGb)
+      const taken = compact ? indent + textWidth(r.name) * 1.3 + (chipW(r) ? chipW(r) + 8 : 0) + 10 : diskW + 0
+      parts.push(`<text x="${right}" y="${y + 12}" text-anchor="end" font-size="11" fill="${DISK_COLOR[diskLevel(r.diskFreeGb, total)]}">${diskLabel(r, compact ? width - PAD - taken : diskW)}</text>`)
+    } else if (up) {
+      parts.push(`<text x="${right}" y="${y + 12}" text-anchor="end" font-size="11" fill="${FAINT}">${Math.round(r.disk ?? 0)}% disk used</text>`)
+    } else {
+      const text = st === 'none' ? 'no reading yet' : st === 'down' ? `unreachable ${quiet(now - r.at!)}` : `off, ${ago(now - r.at!)}`
+      parts.push(`<text x="${right}" y="${y + 12}" text-anchor="end" font-size="10.5" fill="${st === 'down' ? RED : FAINT}">${text}</text>`)
+    }
+    const by = compact ? y + 24 : y + 6
+    const lowMem = up && r.memory !== null && 100 - r.memory < MEM_FLOOR_FREE
+    ;[{ v: r.cpu, s: r.top?.cpu, x: compact ? PAD : cx }, { v: r.memory, s: r.top?.mem, x: mx }].forEach(({ v, s, x }, k) => {
+      bar(x, by, barW, up ? v : null, s, k === 1 && up ? 100 - MEM_FLOOR_FREE : undefined, lowMem ? AMBER : INK)
+      if (up && v !== null) parts.push(`<text x="${x + barW + 6}" y="${by + 5}" font-size="10" fill="${k === 1 && lowMem ? AMBER : FAINT}">${Math.round(v)}%</text>`)
     })
-    const dx = PAD + nameW + 2 * colW
-    const seen = r.at === null ? 'no reading yet' : off ? `off, ${ago(now - r.at)}` : ago(now - r.at)
-    if (!off && r.diskFreeGb != null) {
-      const level = diskLevel(r.diskFreeGb)
-      const text = diskLabel(r, compact ? width - PAD * 2 - 30 : colW)
-      parts.push(`<text x="${compact ? width - PAD : dx}" y="${y + 9}"${compact ? ' text-anchor="end"' : ''} font-size="11" fill="${DISK_COLOR[level]}">${text}</text>`)
-    } else if (!off && compact) {
-      // A card from an older version has the percent only.
-      parts.push(`<text x="${width - PAD}" y="${y + 9}" text-anchor="end" font-size="11" fill="${FAINT}">${Math.round(r.disk ?? 0)}% disk used</text>`)
-    } else if (!off) {
-      const w = colW - 12
-      parts.push(`<rect x="${dx}" y="${y + 3}" width="${w}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${TRACK}"/>`)
-      if (r.disk !== null && r.disk > 0) parts.push(`<rect x="${dx}" y="${y + 3}" width="${Math.max(BAR_H, (w * r.disk) / 100)}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${severityColor(r.disk)}"/>`)
+    let used = compact ? 38 : 22
+    if (up) {
+      const items: { text: string; color: string }[] = []
+      const jobs = r.ops?.jobs ?? []
+      jobs.slice(0, 3).forEach(j => {
+        const stuck = j.quietS >= STUCK_S
+        items.push({ text: stuck ? `! ${JOB_NAME[j.kind]} \u00b7 no CPU ${span(j.quietS)}` : `${JOB_NAME[j.kind]} \u00b7 ${span(j.ageS)}`, color: stuck ? AMBER : INK })
+      })
+      if (jobs.length > 3) items.push({ text: `+${jobs.length - 3} more`, color: FAINT })
+      if (lowMem) items.push({ text: `free ${Math.round(100 - r.memory!)}%, under the ${MEM_FLOOR_FREE}% floor`, color: AMBER })
+      if ((r.ops?.swapGb ?? 0) > 1) items.push({ text: `swap ${r.ops!.swapGb!.toFixed(1)} GB`, color: lowMem ? AMBER : FAINT })
+      const sims = r.ops?.sims
+      const working = jobs.some(j => j.kind === 'build' || j.kind === 'test' || j.kind === 'gate' || j.kind === 'lane')
+      if (sims && sims.booted > 0 && !working) items.push({ text: `${sims.booted} sim${sims.booted > 1 ? 's' : ''} booted`, color: AMBER })
+      if (sims && sims.orphans > 0) items.push({ text: `${sims.orphans} orphan sim process${sims.orphans > 1 ? 'es' : ''}`, color: AMBER })
+      for (const d of r.drives ?? []) if (watched(d.name) && diskLevel(d.freeGb, d.totalGb) === 'low') items.push({ text: `${d.name} low, ${freeText(d.freeGb)}`, color: RED })
+      used += flow(items, indent, y + used + 4, room) * 13
+      used += items.length ? 4 : 0
+      // Each drive on a grid of equal columns, dim, so wrapped lines line up.
+      const list = [...(r.drives ?? [])].sort((a, b) => a.name.localeCompare(b.name)).map(d => ({ d, text: `${d.name} ${driveOf(d.freeGb, d.totalGb)}` }))
+      if (list.length) {
+        const colW = Math.max(...list.map(t => textWidth(t.text))) + 14
+        const perLine = Math.max(1, Math.floor((room + 14) / colW))
+        list.forEach(({ d, text }, k) => {
+          const lv = diskLevel(d.freeGb, d.totalGb)
+          parts.push(`<text x="${indent + (k % perLine) * colW}" y="${y + used + 6 + Math.floor(k / perLine) * 12}" font-size="10" fill="${lv === 'ok' ? FAINT : DISK_COLOR[lv]}">${esc(text)}</text>`)
+        })
+        used += Math.ceil(list.length / perLine) * 12 + 4
+      }
     }
-    for (const d of driveLines(r).out) {
-      parts.push(`<text x="${(compact ? PAD : PAD + nameW) + d.x}" y="${y + (compact ? 38 : 22) + d.line * 12}" font-size="10" fill="${d.color}">${esc(d.text)}</text>`)
-    }
-    // Narrow: the time only shows when a machine has gone quiet, so a healthy row has nothing extra to read.
-    if (!compact || off) parts.push(`<text x="${width - PAD}" y="${y + 9}" text-anchor="end" font-size="11" fill="${FAINT}">${seen}</text>`)
+    cursor = y + used + 18
   })
-  let height = cursor + PAD / 2
+  let height = cursor
   if (seenKinds.size) {
+    parts.push(`<line x1="${PAD}" y1="${height - 8}" x2="${width - PAD}" y2="${height - 8}" stroke="${TRACK}" stroke-width="0.6"/>`)
     // The legend wraps to a new line rather than run past the right edge.
     let x = PAD
     let line = 0
-    const y0 = height + 2
+    const y0 = height
     for (const k of KINDS.filter(k => seenKinds.has(k))) {
       const w = 10 + textWidth(KIND_NAME[k])
       if (x + w > width - PAD && x > PAD) { x = PAD; line += 1 }
@@ -579,7 +658,7 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
       parts.push(`<circle cx="${x + 3}" cy="${y + 5}" r="3" fill="${LOAD_COLOR[k]}"/><text x="${x + 10}" y="${y + 9}" font-size="10" fill="${FAINT}">${KIND_NAME[k]}</text>`)
       x += w + 14
     }
-    height = y0 + line * 14 + 16
+    height = y0 + line * 14 + 20
   }
   const p = (n: number | null) => (n === null ? 'no reading' : `${Math.round(n)}%`)
   const who = (v: number | null, s: Shares | undefined) => {
@@ -587,10 +666,15 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
     return top.length ? ` (${top.map(g => `${KIND_NAME[g.kind]} ${Math.round(g.pct)}%`).join(', ')})` : ''
   }
   const alt = rows.map(r => {
-    if (isOff(r)) return `${r.name} off`
+    const st = state(r)
+    if (st === 'down') return `${r.name} unreachable ${quiet(now - r.at!)}`
+    if (st !== 'up') return `${r.name} off`
     const total = diskTotalGb(r.disk, r.diskFreeGb)
-    const disk = r.diskFreeGb != null ? `${total === null ? freeText(r.diskFreeGb) : freeOf(r.diskFreeGb, total) + ' free'}${diskLevel(r.diskFreeGb) === 'ok' ? '' : `, ${diskLevel(r.diskFreeGb)}`}` : p(r.disk)
-    return `${r.name} CPU ${p(r.cpu)}${who(r.cpu, r.top?.cpu)}, memory ${p(r.memory)}${who(r.memory, r.top?.mem)}, disk ${disk}`
+    const level = r.diskFreeGb != null ? diskLevel(r.diskFreeGb, total) : 'ok'
+    const disk = r.diskFreeGb != null ? `${total === null ? freeText(r.diskFreeGb) : freeOf(r.diskFreeGb, total) + ' free'}${level === 'ok' ? '' : `, ${level}`}` : p(r.disk)
+    const jobs = (r.ops?.jobs ?? []).slice(0, 3).map(j => `${JOB_NAME[j.kind]} ${span(j.ageS)}${j.quietS >= STUCK_S ? `, no CPU ${span(j.quietS)}` : ''}`)
+    const slots = r.ops?.slots ? `, slots ${r.ops.slots.used} of ${r.ops.slots.cap}` : ''
+    return `${r.name} CPU ${p(r.cpu)}${who(r.cpu, r.top?.cpu)}, memory ${p(r.memory)}${who(r.memory, r.top?.mem)}, disk ${disk}${slots}${jobs.length ? `, running ${jobs.join(' and ')}` : ''}`
   }).join('; ') || 'No machines yet'
   return { source: svgOpen(width, height, scale, 12) + parts.join('') + '</svg>', alt, width: maxWidth, height: height * scale }
 }

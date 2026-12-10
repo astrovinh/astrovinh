@@ -60,7 +60,7 @@ test('D5 the All drawer shows each drive as free / whole size under its machine,
   const narrow = bars.machinesSvg(rows, now, 1.15, 330, 90_000)
   for (const card of [wide, narrow]) {
     for (const n of drives.map(d => d.name)) expect(card.source).toContain(`>${n} `)
-    // The one drive under 15 GB is red; the rest stay plain.
+    // The one drive under 40 GB is red; the rest stay plain.
     expect(card.source).toMatch(/fill="#f7768e">B: 9\.5 GB \/ 1\.0 TB</)
     // Nothing runs past the right edge.
     const css = card === wide ? 600 / 1.15 : 330 / 1.15

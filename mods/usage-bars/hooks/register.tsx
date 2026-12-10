@@ -13,7 +13,7 @@ import { scanUsage } from './usage'
 import { parseTop, PS_TOP } from './load'
 import { gaugeFor } from './gauge'
 import { askOverSsh, CARD_DIR, parseConfig, readCards, roster, STALE_MS } from './machines'
-import { buildOps, DEFAULT_CAP, mergeTracker, parseSlots, parseSwapGb, parseTracker, PS_OPS, SLOTS_SH } from './ops'
+import { buildOps, DEFAULT_CAP, DEFAULT_WATCH, mergeTracker, parseSlots, parseSwapGb, parseTracker, PS_OPS, SLOTS_SH } from './ops'
 import type { Ops, Tracker } from './ops'
 import type { Card, MachinesConfig } from './machines'
 import type { Top } from './load'
@@ -317,7 +317,7 @@ export const register: Register = on => {
             </Box>
           )}
           {!allShown || !band.layout.machines ? null : (() => {
-            const all = machinesSvg(rows, now, scale, band.width - 2 * bandInset(band.layout), STALE_MS)
+            const all = machinesSvg(rows, now, scale, band.width - 2 * bandInset(band.layout), STALE_MS, config?.watch ?? DEFAULT_WATCH)
             return (
               <Box key="usage-machines-detail">
                 <Svg source={all.source} alt={all.alt} width={all.width} height={all.height} />

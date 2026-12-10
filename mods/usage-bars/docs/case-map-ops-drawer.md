@@ -26,7 +26,7 @@ Cards carry: `jobs[]` (kind, name, ageMs, quietMs|null, quietBy: output|cpu, sou
 - Banner (one, at most; priority): unreachable (red) > idle-with-waiting (amber). A machine that is unreachable never appears in the idle banner.
 - Memory: ONE source for ring, bar and tick (`memory_pressure -Q` free % on Mac, MemAvailable on Linux). Tick at 65% used (35% free); bar, number and the ring turn amber at the same threshold (free < 35%), replacing the ring's 60% rule; text "free N%, under the 35% floor"; swap shown only above 1 GB.
 - Disk (PC under WSL): `/` is a virtual disk, so on the PC the floor watches the mounted drive letters (A, B, D, F...) plus `/`; no C:.
-- Disk: header says FREE / SIZE; red when free < 40 GB or < 15%; amber within 1.5x of the floor. The alert uses the main disk AND each watched drive (name in `watch` of machines.local.json, default MurrorSSD, SSD990, T7, ). Drive-for-a-log is dropped: logs and paths stay on their machine.
+- Disk: header says FREE / SIZE; red when free < 40 GB or < 15%; amber under 60 GB (GB only, no percent band). The alert uses the main disk AND each watched drive (name in `watch` of machines.local.json, default MurrorSSD, SSD990, T7, ). Drive-for-a-log is dropped: logs and paths stay on their machine.
 - Unreachable: no card for >= 120 s -> red dot, "unreachable <age>", bars empty.
 - Housekeeping: booted sims > 0 while no test job runs on that machine -> amber "N sims booted"; orphans > 0 -> amber "N orphan sim processes".
 

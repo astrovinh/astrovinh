@@ -395,8 +395,11 @@ test('the All drawer lists each machine with its bars and when it last reported'
     { name: 'M4', cpu: null, memory: null, disk: null, at: null }
   ]
   const card = bars.machinesSvg(rows, now, 1.15, 600, 90_000)
-  expect(card.alt).toBe('26 CPU 18%, memory 35%, disk 64%; PC CPU 91%, memory 80%, disk 30%; M2 off; M4 off')
-  for (const t of ['now', '40 s ago', 'off, 2 h ago', 'no reading yet']) expect(card.source).toContain(`>${t}</text>`)
+  expect(card.alt).toBe('26 CPU 18%, memory 35%, disk 64%; PC CPU 91%, memory 80%, disk 30%; M2 unreachable 2 h; M4 off')
+  // A healthy machine shows no clock. One quiet for two minutes or more is unreachable, in red and in one banner; one never heard from says so.
+  for (const t of ['unreachable 2 h', 'no reading yet']) expect(card.source).toContain(`>${t}</text>`)
+  expect(card.source).toContain('>M2 unreachable 2 h</text>')
+  expect(card.source).not.toContain('40 s ago')
   expect(card.width).toBe(600)
   expect(card.source).toMatch(/viewBox="0 0 /)
 })
@@ -412,9 +415,9 @@ test('the All drawer colors each bar by what uses it and shows the disk as space
   ]
   const card = bars.machinesSvg(rows, now, 1.15, 600, 90_000)
   expect(card.alt).toBe('26 CPU 70% (Build 43%, Tests / gates 22%), memory 40% (Tests / gates 10%, Build 10%), disk 316 GB / 1.6 TB free; PC CPU 20%, memory 30%, disk 9.4 / 188 GB free, low; M2 CPU 10%, memory 10%, disk 42 / 280 GB free, tight; M4 CPU 10%, memory 10%, disk 10%')
-  // Free space shows with the disk's whole size when it fits, and is colored red under 15 GB and amber under 60 GB; plenty stays plain.
-  expect(card.source).toMatch(/fill="#f7768e">9\.4( GB free| \/ 188 GB)( low)?</)
-  expect(card.source).toMatch(/fill="#e0af68">42( GB free| \/ 280 GB)( tight)?</)
+  // Free space shows with the disk's whole size when it fits, and is colored red under 40 GB (or 15%) and amber under 60 GB; plenty stays plain. No "low" or "tight" word: the color says it.
+  expect(card.source).toMatch(/fill="#f7768e">9\.4( GB free| \/ 188 GB)</)
+  expect(card.source).toMatch(/fill="#e0af68">42( GB free| \/ 280 GB)</)
   expect(card.source).toMatch(/fill="#8b8b8b">316( GB free| GB \/ 1\.6 TB)</)
   // Bars use the kind colors, and a legend names only the kinds on show.
   for (const c of ['#6aa8ff', '#9ccf6a', '#7d828b']) expect(card.source).toContain(`fill="${c}"`)
@@ -465,7 +468,7 @@ test('the All drawer stacks each machine in a narrow drawer so nothing overlaps'
       expect(sorted[i]!.x - sorted[i - 1]!.x, `${sorted[i - 1]!.t} | ${sorted[i]!.t}`).toBeGreaterThan(textWidth(sorted[i - 1]!.t) * 0.9)
     }
   }
-  expect(card.source).toContain('>9.4 / 47 GB low</text>')
+  expect(card.source).toContain('>9.4 / 47 GB</text>')
 })
 
 test('free space is written as free / whole size, in terabytes past 1000 GB, and falls back to free alone when short of room', () => {
@@ -479,8 +482,8 @@ test('free space is written as free / whole size, in terabytes past 1000 GB, and
   const row = [{ name: '26', cpu: 1, memory: 1, disk: 73, diskFreeGb: 269, at: now }]
   expect(bars.machinesSvg(row, now, 1.15, 330, 90_000).source).toContain('>269 / 996 GB</text>')
   // A drawer whose column is too tight for both numbers keeps the free space alone.
-  const big = [{ ...row[0]!, disk: 80, diskFreeGb: 316 }]
-  expect(bars.machinesSvg(big, now, 1.15, 460, 90_000).source).toContain('>316 GB free</text>')
+  const big = [{ ...row[0]!, name: 'MacStudioLongName', disk: 80, diskFreeGb: 316 }]
+  expect(bars.machinesSvg(big, now, 1.15, 250, 90_000).source).toContain('>316 GB free</text>')
   // A card with no used share cannot give a size, so it shows free space alone.
   expect(bars.machinesSvg([{ ...row[0]!, disk: null }], now, 1.15, 330, 90_000).source).toContain('>269 GB free</text>')
 })
