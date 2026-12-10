@@ -10,7 +10,7 @@ export type Usage = { at: number; scanning: boolean; places: Place[]; decide: Pl
 export type View = { panel: 'cpu' | 'mem' | 'disk' | null; phase: 'looking' | 'ready' | 'readonly' | 'busy' | 'error'; items: Item[]; groups: Group[]; selected: string[]; armed: string | null; until: number; message: string }
 
 /** One machine's last reading for the All row and drawer; `at` is null until it has ever reported. */
-export type LoadShares = { xcode: number; node: number; claude: number; sim: number; other: number }
+export type LoadShares = { test: number; codex: number; build: number; claude: number; other: number }
 export type LoadTop = { cpu: LoadShares; mem: LoadShares }
 export type Drive = { name: string; freeGb: number; totalGb: number }
 export type MachineRow = { name: string; drives?: Drive[]; cpu: number | null; memory: number | null; disk: number | null; at: number | null; diskFreeGb?: number | null; top?: LoadTop | null }

@@ -1,35 +1,36 @@
 // Who is eating the CPU and memory: every process is put in one of five kinds from its command,
 // and each kind's total is a share of the whole machine. Read only; nothing here touches a process.
 
-export type Kind = 'xcode' | 'node' | 'claude' | 'sim' | 'other'
+export type Kind = 'test' | 'codex' | 'build' | 'claude' | 'other'
 export type Shares = Record<Kind, number>
 export type Top = { cpu: Shares; mem: Shares }
 
-export const KINDS: Kind[] = ['xcode', 'node', 'claude', 'sim', 'other']
-export const KIND_NAME: Record<Kind, string> = { xcode: 'Xcode', node: 'Node', claude: 'Claude', sim: 'Simulator', other: 'Other' }
-export const LOAD_COLOR: Record<Kind, string> = { xcode: '#6aa8ff', node: '#9ccf6a', claude: '#b58cf0', sim: '#e8a95a', other: '#8a8f98' }
+export const KINDS: Kind[] = ['test', 'codex', 'build', 'claude', 'other']
+export const KIND_NAME: Record<Kind, string> = { test: 'Tests / gates', codex: 'Codex', build: 'Build', claude: 'Claude', other: 'Other' }
+export const LOAD_COLOR: Record<Kind, string> = { test: '#9ccf6a', codex: '#b58cf0', build: '#6aa8ff', claude: '#e07fb8', other: '#7d828b' }
 
 /** The ps columns this reads: CPU share of one core, resident KB, then the command. Works on a Mac and on Linux. */
 export const PS_TOP = ['ps', '-A', '-ww', '-o', '%cpu=,rss=,command=']
 
-const SIM = /CoreSimulator|Simulator\.app|launchd_sim|SimStream|SimAudio|simctl|\/Simulator(\s|$)/i
-const XCODE = /Xcode|xcodebuild|SourceKit|swift-frontend|swift-build|swift-driver|XCBBuildService|\/(clang|ld|ibtool|actool|lldb|dsymutil)(\s|$)/i
-const CLAUDE = /(^|[/\s])(claude|codex)(\s|$)/i
-const NODE = /(^|\/)(node|npm|npx|yarn|pnpm|deno|bun|tsc|jest|esbuild|metro|watchman|vite|next)(\s|$)/i
+// Simulator work counts as Build: the simulator only runs while something is being built or tested.
+const BUILD = /Xcode|xcodebuild|SourceKit|swift-frontend|swift-build|swift-driver|XCBBuildService|CoreSimulator|Simulator\.app|launchd_sim|SimStream|SimAudio|simctl|\/Simulator(\s|$)|\/(clang|ld|ibtool|actool|lldb|dsymutil)(\s|$)/i
+const CODEX = /(^|[/\s])codex(\s|$)/i
+const CLAUDE = /(^|[/\s])claude(\s|$)/i
+const TEST = /(^|[/\s])(jest|pytest|vitest|gate\.sh|gate-route\.sh|test-slot\.sh)(\.js)?(\s|$)/i
 
 /** The first two words stand for the program: later ones are arguments, and paths like `.claude/` must not count. */
 export function categorize(command: string): Kind {
   const head = command.split(' --')[0]!
   const words = head.trim().split(/\s+/)
   const program = words.slice(0, 2).join(' ')
-  if (SIM.test(head)) return 'sim'
-  if (XCODE.test(head)) return 'xcode'
+  if (BUILD.test(head)) return 'build'
+  if (CODEX.test(program)) return 'codex'
   if (CLAUDE.test(program)) return 'claude'
-  if (NODE.test(program)) return 'node'
+  if (TEST.test(head)) return 'test'
   return 'other'
 }
 
-const empty = (): Shares => ({ xcode: 0, node: 0, claude: 0, sim: 0, other: 0 })
+const empty = (): Shares => ({ test: 0, codex: 0, build: 0, claude: 0, other: 0 })
 
 /**
  * Totals per kind: CPU as a share of every core, memory as a share of the machine's memory.

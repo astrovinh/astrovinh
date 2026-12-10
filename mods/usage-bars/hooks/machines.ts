@@ -5,6 +5,8 @@ import { MIN_DRIVE_GB, parseCpu, parseDisk, parseDrives, parseMemory } from './s
 import type { Drive } from '../types'
 import { parseTop } from './load'
 import type { Top } from './load'
+import { buildOps, cleanOps, DEFAULT_CAP, parseSlots, parseSwapGb, SLOTS_SH } from './ops'
+import type { Ops, Tracker } from './ops'
 
 export type Card = {
   name: string
@@ -16,6 +18,8 @@ export type Card = {
   top?: Top
   /** Drives plugged in beside the main disk; none for a card from an older version. */
   drives?: Drive[]
+  /** What the machine is running: jobs, test slots, simulators, swap. Absent from an older card. */
+  ops?: Ops
 }
 
 /** Where this machine's own card goes, where to look for others, and who to ask over ssh. Kept per machine, outside git. */
@@ -26,6 +30,10 @@ export type MachinesConfig = {
   outbox?: string
   inbox?: string
   ssh: { name: string; host: string }[]
+  /** Test slots per machine name (the cap on how many suites run at once); 2 when not listed. */
+  caps?: Record<string, number>
+  /** Drives that hold work: a low one raises an alert. */
+  watch?: string[]
 }
 
 /** A card older than this draws as off: the sync and the ssh round both land well inside it. */
@@ -45,7 +53,10 @@ export function parseConfig(text: string | undefined): MachinesConfig | null {
   const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
   const ssh = Array.isArray(raw.ssh) ? raw.ssh.filter((s: any) => s && str(s.name) && str(s.host)).map((s: any) => ({ name: s.name, host: s.host })) : []
   const order = Array.isArray(raw.order) ? raw.order.filter((n: unknown) => typeof n === 'string' && n) : []
-  return { name: raw.name, order: order.includes(raw.name) ? order : [raw.name, ...order], outbox: str(raw.outbox), inbox: str(raw.inbox), ssh }
+  const caps: Record<string, number> = {}
+  if (raw.caps && typeof raw.caps === 'object') for (const [k, v] of Object.entries(raw.caps)) if (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 16) caps[k] = v
+  const watch = Array.isArray(raw.watch) ? raw.watch.filter((n: unknown) => typeof n === 'string' && n).map((n: string) => n.slice(0, 12)) : undefined
+  return { name: raw.name, order: order.includes(raw.name) ? order : [raw.name, ...order], outbox: str(raw.outbox), inbox: str(raw.inbox), ssh, ...(Object.keys(caps).length ? { caps } : {}), ...(watch ? { watch } : {}) }
 }
 
 export function parseCard(text: string | undefined): Card | null {
@@ -58,11 +69,18 @@ export function parseCard(text: string | undefined): Card | null {
   if (!c || typeof c.name !== 'string' || !Number.isFinite(c.at)) return null
   const pct = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? clamp(v) : null)
   const disk = c.disk && Number.isFinite(c.disk.percent) && Number.isFinite(c.disk.freeGb) ? { percent: clamp(c.disk.percent), freeGb: c.disk.freeGb } : null
-  const shares = (v: any) => (v && ['xcode', 'node', 'claude', 'sim', 'other'].every(k => Number.isFinite(v[k])) ? { xcode: clamp(v.xcode), node: clamp(v.node), claude: clamp(v.claude), sim: clamp(v.sim), other: clamp(v.other) } : null)
+  // New cards name five kinds of work; a card from the older version named xcode, node, claude, sim and other.
+  const shares = (v: any) => {
+    if (!v) return null
+    if (['test', 'codex', 'build', 'claude', 'other'].every(k => Number.isFinite(v[k]))) return { test: clamp(v.test), codex: clamp(v.codex), build: clamp(v.build), claude: clamp(v.claude), other: clamp(v.other) }
+    if (['xcode', 'node', 'claude', 'sim', 'other'].every(k => Number.isFinite(v[k]))) return { test: 0, codex: 0, build: clamp(v.xcode + v.sim), claude: clamp(v.claude), other: clamp(v.node + v.other) }
+    return null
+  }
   const cpuShares = shares(c.top?.cpu)
   const memShares = shares(c.top?.mem)
   const drives: Drive[] = Array.isArray(c.drives) ? c.drives.filter((d: any) => d && typeof d.name === 'string' && Number.isFinite(d.freeGb) && Number.isFinite(d.totalGb) && d.totalGb >= MIN_DRIVE_GB).slice(0, 12).map((d: any) => ({ name: d.name.slice(0, 12), freeGb: d.freeGb, totalGb: d.totalGb })) : []
-  return { name: c.name, at: c.at, cpu: pct(c.cpu), memory: pct(c.memory), disk, ...(cpuShares && memShares ? { top: { cpu: cpuShares, mem: memShares } } : {}), ...(drives.length ? { drives } : {}) }
+  const ops = cleanOps(c.ops)
+  return { name: c.name, at: c.at, cpu: pct(c.cpu), memory: pct(c.memory), disk, ...(cpuShares && memShares ? { top: { cpu: cpuShares, mem: memShares } } : {}), ...(drives.length ? { drives } : {}), ...(ops ? { ops } : {}) }
 }
 
 /** How busy a machine is right now: the higher of CPU and memory. Disk fills slowly and stays in the drawer. */
@@ -85,7 +103,10 @@ export function roster(cfg: MachinesConfig, cards: Card[]): { name: string; card
 
 /** Asks for the same three readings on a Mac or on Linux, each section after a marker line. */
 const TOP = `ps -A -ww -o %cpu=,rss=,command= | cut -c1-120 | awk '$1>=0.2||$2>=20000'`
-export const REMOTE = ['if [ "$(uname)" = Darwin ]; then', `echo @cores; sysctl -n hw.ncpu; echo @memsize; sysctl -n hw.memsize; echo @ps; ps -A -o %cpu=; echo @pressure; memory_pressure -Q; echo @df; df -k /System/Volumes/Data; echo @top; ${TOP}; echo @vols; df -k | grep ' /Volumes/' || true;`, 'else', `echo @cores; nproc; echo @stat; head -1 /proc/stat; sleep 1; head -1 /proc/stat; echo @free; free -b; echo @df; df -kP /; echo @top; ${TOP}; echo @vols; df -kP | grep -E ' /(media|mnt|run/media)/' || true;`, 'fi'].join(' ')
+// Every process with its parent, age and CPU time; the command stays only on lines that could be a job or a simulator.
+// The bracketed first letters keep this script from matching itself in the list it prints.
+const OPS = `ps -A -ww -o pid=,ppid=,etime=,time=,command= | cut -c1-200 | awk '{if($0~/[g]ate[.]sh|[c]odex|[x]codebuild|[j]est|[p]ytest|[v]itest|[t]est-slot|[l]aunchd_sim|Sim[A-Za-z]*Processor/)print;else print $1,$2,$3,$4,"-"}'`
+export const REMOTE = ['if [ "$(uname)" = Darwin ]; then', `echo @cores; sysctl -n hw.ncpu; echo @memsize; sysctl -n hw.memsize; echo @ps; ps -A -o %cpu=; echo @pressure; memory_pressure -Q; echo @swap; sysctl -n vm.swapusage; echo @df; df -k /System/Volumes/Data; echo @top; ${TOP}; echo @vols; df -k | grep ' /Volumes/' || true; echo @ops; ${OPS}; echo @slots; ${SLOTS_SH};`, 'else', `echo @cores; nproc; echo @stat; head -1 /proc/stat; sleep 1; head -1 /proc/stat; echo @free; free -b; echo @df; df -kP /; echo @top; ${TOP}; echo @vols; df -kP | grep -E ' /(media|mnt|run/media)/' || true; echo @ops; ${OPS};`, 'fi'].join(' ')
 
 function sections(out: string): Record<string, string> {
   const s: Record<string, string> = {}
@@ -124,7 +145,10 @@ export function parseFree(text: string): number | null {
   return total && Number.isFinite(available) ? clamp((1 - available! / total) * 100) : null
 }
 
-export function parseRemote(name: string, out: string, now: number): Card {
+/** What the ssh round needs to work out a machine's jobs: its slot cap, and the quiet tracker (updated in place). */
+export type OpsCtx = { cap: number; tracker: Tracker }
+
+export function parseRemote(name: string, out: string, now: number, ctx?: OpsCtx): Card {
   const s = sections(out)
   const cpu = s.stat !== undefined ? parseProcStat(s.stat) : parseCpu(s.ps ?? '', Number((s.cores ?? '').trim()) || 0)
   const memory = s.free !== undefined ? parseFree(s.free) : parseMemory(s.pressure ?? '')
@@ -132,14 +156,17 @@ export function parseRemote(name: string, out: string, now: number): Card {
   const total = s.memsize !== undefined ? Number(s.memsize.trim()) : Number(/^Mem:\s+(\d+)/m.exec(s.free ?? '')?.[1])
   const top = s.top !== undefined ? parseTop(s.top, cores, total) : null
   const drives = parseDrives(s.vols ?? '')
-  return { name, at: now, cpu, memory, disk: parseDisk(s.df ?? ''), ...(top ? { top } : {}), ...(drives.length ? { drives } : {}) }
+  const linux = s.stat !== undefined
+  const built = s.ops !== undefined ? buildOps({ machine: name, psOut: s.ops, slots: s.slots !== undefined ? parseSlots(s.slots) : null, linux, cap: ctx?.cap ?? DEFAULT_CAP, swapGb: parseSwapGb(`${s.swap ?? ''}${linux ? s.free ?? '' : ''}`), tracker: ctx?.tracker ?? {}, now }) : null
+  if (built && ctx) ctx.tracker = built.tracker
+  return { name, at: now, cpu, memory, disk: parseDisk(s.df ?? ''), ...(top ? { top } : {}), ...(drives.length ? { drives } : {}), ...(built ? { ops: built.ops } : {}) }
 }
 
 type Run = (argv: string[], init?: { timeoutMs?: number }) => Promise<{ exitCode: number; stdout: string; stderr?: string }>
 type Fs = { list: (path: string) => Promise<{ name: string; kind: string }[]>; read: (path: string) => Promise<string> }
 
 /** One machine over ssh; null when it cannot be reached, so its ring shows off rather than a stale reading. `note` hears why, for the local log. */
-export async function askOverSsh(run: Run, name: string, host: string, now: () => Promise<number>, note: (line: string) => void = () => {}): Promise<Card | null> {
+export async function askOverSsh(run: Run, name: string, host: string, now: () => Promise<number>, note: (line: string) => void = () => {}, ctx?: OpsCtx): Promise<Card | null> {
   const r = await run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', host, REMOTE], { timeoutMs: 10_000 }).catch((e: unknown) => {
     note(`${name}: ssh did not finish: ${e instanceof Error ? e.message : String(e)}`)
     return null
@@ -149,7 +176,7 @@ export async function askOverSsh(run: Run, name: string, host: string, now: () =
     note(`${name}: exit ${r.exitCode}: ${(r.stderr ?? '').trim().split('\n')[0]}`)
     return null
   }
-  const card = parseRemote(name, r.stdout, await now())
+  const card = parseRemote(name, r.stdout, await now(), ctx)
   note(`${name}: ok cpu ${card.cpu === null ? '-' : Math.round(card.cpu)} memory ${card.memory === null ? '-' : Math.round(card.memory)} (${r.stdout.length} bytes)`)
   return card
 }
