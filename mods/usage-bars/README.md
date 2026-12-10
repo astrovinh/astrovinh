@@ -44,6 +44,26 @@ Press **All** to see every machine side by side. Each machine has a status dot (
 
 Without the file, the band shows no machine rings. Readings only travel as numbers: a share per kind and, per job, only its kind, age and quiet time, never process names, command lines, paths or files.
 
+### Job records (for lane launchers)
+
+A launcher can tell the drawer what a job is called, when its log last grew, and what is waiting. It leaves one small text file per job in `$HOME/.claude/lane-jobs/` on the machine that runs it, named by the job's pid or any unique id, ending in `.job`, and deletes it when the job ends:
+
+    name=gate api 0190112
+    state=running
+    kind=gate
+    pid=12345
+    start=1765350000
+    log=/path/to/lane.log
+
+- `name`: the label shown, 24 characters at most, letters, digits, space, `.`, `_`, `-` (anything else is dropped).
+- `state`: `running` or `waiting`. A waiting job shows in the "waiting:" strip under the machine; give it `start` (seconds), or it is ignored, and one older than 6 hours is treated as a launcher that died.
+- `kind`: `gate`, `lane`, `build` or `test` (default `lane`).
+- `pid`: the process to watch, such as the `gate.sh` or `codex exec` process itself. A record whose pid is not running is never shown, and a pid younger than `start` is treated as another program that got the number.
+- `start`: epoch seconds, not milliseconds. Strongly advised for running jobs.
+- `log`: an absolute path to a regular file. Seconds since it last changed shows as "no output N min" (amber from 10 min).
+
+An amber "has a free slot, N waiting" banner shows when a machine has an open test slot and something waiting for two readings in a row. The mod only reads these files, never runs anything in them, reads at most 40 of them and 20 lines of each, and sends only the name, kind, age and seconds since output, never paths or contents. Details and every case: `docs/case-map-job-records.md`.
+
 ## Cleanup
 
 Opening a pill only reads sizes and lists. Nothing is removed or quit by rendering, polling or a timer.
