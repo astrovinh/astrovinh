@@ -24,7 +24,7 @@ The band above the prompt draws on the terminal and desktop surfaces only.
 
 ## Machines
 
-Press **All** to see every machine side by side, and when each last reported. CPU and memory bars are colored by what is using them (Xcode, Node, Claude and Codex, Simulator, other), with a legend. Disk shows the space left, in amber under 60 GB and red under 15 GB. Linux machines report CPU use averaged over each process's lifetime, so their colors lean toward long-running programs. Each machine is set up in its own `machines.local.json` beside the mod. Git ignores that file, so each machine keeps its own copy:
+Press **All** to see every machine side by side. Each machine has a status dot (green up, grey off, red unreachable), CPU and memory bars colored by what is using them (Tests / gates, Codex, Build, Claude, Other, with a legend), and its disk as free / size. A tick on the memory bar marks the 35% free floor. Disk is red under 40 GB or 15% free and amber under 60 GB. A drive on the watch list (default MurrorSSD, SSD990, T7) that runs low raises its own alert. A machine silent for two minutes shows in a red banner as unreachable. Under each machine, a few lines say what is running (for example "gate - 41 min"), flag a job with no CPU for 10 minutes or more, and warn about booted simulators, leftover simulator processes and heavy swap. A small chip such as 1/2 shows used test slots. Linux machines report CPU use averaged over each process's lifetime, so their colors lean toward long-running programs. Each machine is set up in its own `machines.local.json` beside the mod. Git ignores that file, so each machine keeps its own copy:
 
     {
       "name": "21",
@@ -38,9 +38,11 @@ Press **All** to see every machine side by side, and when each last reported. CP
 - `order`: the rings, left to right. A machine that never reports shows as a dotted ring.
 - `outbox`: where this machine posts its reading every 10 seconds, to `<outbox>/machine-load/<name>.json`. Use a folder your sync tool sends to the other machines.
 - `inbox`: a folder whose subfolders are the outboxes. The mod reads `*/machine-load/*.json` one level down.
+- `caps` (optional): test-slot limit per machine, for example `{ "PC": 2 }`; the default is 2.
+- `watch` (optional): drive names that raise an alert when low, for example `["MurrorSSD", "T7"]`.
 - `ssh`: machines to ask directly every 30 seconds, for example ones that don't run Claude. The mod runs `ssh -o BatchMode=yes <host>` with a fixed read-only command, so it needs key login. The machine can be macOS or Linux.
 
-Without the file, the band shows no machine rings. Readings only travel as numbers: a share per kind, never process names, paths or files.
+Without the file, the band shows no machine rings. Readings only travel as numbers: a share per kind and, per job, only its kind, age and quiet time, never process names, command lines, paths or files.
 
 ## Cleanup
 
