@@ -13,6 +13,8 @@ import { scanUsage } from './usage'
 import { parseTop, PS_TOP } from './load'
 import { gaugeFor } from './gauge'
 import { askOverSsh, CARD_DIR, parseConfig, readCards, roster, STALE_MS } from './machines'
+import { buildOps, DEFAULT_CAP, mergeTracker, parseSlots, parseSwapGb, parseTracker, PS_OPS, SLOTS_SH } from './ops'
+import type { Ops, Tracker } from './ops'
 import type { Card, MachinesConfig } from './machines'
 import type { Top } from './load'
 import type { Drive, MachineRow, Usage } from '../types'
@@ -44,6 +46,33 @@ let cores = 0
 let memoryBytes = 0
 let polling = false
 
+// How long each job has done nothing is kept between readings, in a file every session on this Mac shares.
+const OPS_FILE = '.cache/ops-state.json'
+let trackerLock: Promise<unknown> = Promise.resolve()
+/** Runs `fn` on the saved tracker, one at a time, and saves what it hands back. */
+function withTracker<T>($: any, fn: (t: Tracker) => Promise<{ value: T; tracker: Tracker }> | { value: T; tracker: Tracker }): Promise<T> {
+  const done = trackerLock.then(async () => {
+    const t = parseTracker(await $.fs.read(`${$.plugin.root}/${OPS_FILE}`).catch(() => undefined))
+    const r = await fn(t)
+    await $.fs.write(`${$.plugin.root}/${OPS_FILE}`, JSON.stringify(r.tracker)).catch(() => {})
+    return r.value
+  })
+  trackerLock = done.catch(() => {})
+  return done
+}
+const capFor = (name: string) => config?.caps?.[name] ?? DEFAULT_CAP
+
+/** This Mac's own jobs, slots, simulators and swap, for its card. */
+async function localOps($: any, psOut: string, slotsOut: string, swap: string): Promise<Ops | undefined> {
+  const name = config?.name
+  if (!name) return undefined
+  const now = await $.clock.now()
+  return withTracker($, t => {
+    const built = buildOps({ machine: name, psOut, slots: parseSlots(slotsOut), linux: false, cap: capFor(name), swapGb: parseSwapGb(swap), tracker: t, now })
+    return { value: built?.ops, tracker: built?.tracker ?? t }
+  })
+}
+
 /** Reads CPU, memory, disk and battery; about 0.03 s of work, skipped while one is running. */
 async function pollSystem($: any) {
   if (polling) return
@@ -51,10 +80,13 @@ async function pollSystem($: any) {
   try {
     if (!cores) cores = Number((await run($, ['sysctl', '-n', 'hw.ncpu'])).trim()) || 0
     if (!memoryBytes) memoryBytes = Number((await run($, ['sysctl', '-n', 'hw.memsize'])).trim()) || 0
-    const [ps, pressure, top] = await Promise.all([
+    const [ps, pressure, top, opsPs, slotsOut, swap] = await Promise.all([
       run($, ['ps', '-A', '-o', '%cpu=']),
       run($, ['memory_pressure', '-Q']),
-      run($, PS_TOP)
+      run($, PS_TOP),
+      run($, PS_OPS),
+      run($, ['sh', '-c', SLOTS_SH]),
+      run($, ['sysctl', '-n', 'vm.swapusage'])
     ])
     // macOS keeps user files on the Data volume; `/` is the sealed system snapshot.
     const df = (await run($, ['df', '-k', '/System/Volumes/Data'])) || (await run($, ['df', '-k', '/']))
@@ -70,7 +102,8 @@ async function pollSystem($: any) {
       drives
     }
     await update($, system, () => s)
-    await shareLoad($, s)
+    const ops = await localOps($, opsPs, slotsOut, swap)
+    await shareLoad($, s, ops)
   } finally {
     polling = false
   }
@@ -84,16 +117,16 @@ const asked = new Map<string, Card>()
 let asking = false
 
 /** Posts this machine's card, then gathers every machine's latest one into the All row. */
-async function shareLoad($: any, s: { cpu: number | null; memory: number | null; disk: { percent: number; freeGb: number } | null; top?: Top | null; drives?: Drive[] }) {
+async function shareLoad($: any, s: { cpu: number | null; memory: number | null; disk: { percent: number; freeGb: number } | null; top?: Top | null; drives?: Drive[] }, ops?: Ops) {
   config = parseConfig(await $.fs.read(`${$.plugin.root}/${CONFIG}`).catch(() => undefined))
   const cfg = config
   if (!cfg) return update($, machines, () => [])
-  const mine: Card = { name: cfg.name, at: await $.clock.now(), cpu: s.cpu, memory: s.memory, disk: s.disk, ...(s.top ? { top: s.top } : {}), ...(s.drives?.length ? { drives: s.drives } : {}) }
+  const mine: Card = { name: cfg.name, at: await $.clock.now(), cpu: s.cpu, memory: s.memory, disk: s.disk, ...(s.top ? { top: s.top } : {}), ...(s.drives?.length ? { drives: s.drives } : {}), ...(ops ? { ops } : {}) }
   if (cfg.outbox) await $.fs.write(`${cfg.outbox}/${CARD_DIR}/${cfg.name}.json`, JSON.stringify(mine)).catch(() => {})
   const posted = cfg.inbox ? await readCards({ list: p => $.fs.list(p), read: p => $.fs.read(p) }, cfg.inbox) : []
   const cards = [mine, ...posted.filter(c => c.name !== cfg.name), ...asked.values()]
   await update($, machines, () => roster(cfg, cards).map(r => ({
-    name: r.name, cpu: r.card?.cpu ?? null, memory: r.card?.memory ?? null, disk: r.card?.disk?.percent ?? null, diskFreeGb: r.card?.disk?.freeGb ?? null, top: r.card?.top ?? null, drives: r.card?.drives ?? [], at: r.card?.at ?? null
+    name: r.name, cpu: r.card?.cpu ?? null, memory: r.card?.memory ?? null, disk: r.card?.disk?.percent ?? null, diskFreeGb: r.card?.disk?.freeGb ?? null, top: r.card?.top ?? null, drives: r.card?.drives ?? [], ...(r.card?.ops ? { ops: r.card.ops } : {}), at: r.card?.at ?? null
   })))
 }
 
@@ -104,10 +137,17 @@ async function askMachines($: any) {
   try {
     const cfg = config
     const notes: string[] = []
-    await Promise.all(cfg.ssh.filter(m => m.name !== cfg.name).map(async m => {
-      const c = await askOverSsh((argv, init) => $.process.run(argv, init), m.name, m.host, () => $.clock.now(), line => notes.push(line))
+    const targets = cfg.ssh.filter(m => m.name !== cfg.name)
+    const ctxs = new Map<string, { cap: number; tracker: Tracker }>()
+    // The lock is held only to read and to merge, never while ssh waits.
+    const base = await withTracker($, t => ({ value: t, tracker: t }))
+    await Promise.all(targets.map(async m => {
+      const ctx = { cap: capFor(m.name), tracker: base }
+      ctxs.set(m.name, ctx)
+      const c = await askOverSsh((argv, init) => $.process.run(argv, init), m.name, m.host, () => $.clock.now(), line => notes.push(line), ctx)
       if (c) asked.set(m.name, c)
     }))
+    await withTracker($, cur => ({ value: null, tracker: mergeTracker(cur, [...ctxs].map(([name, c]) => ({ name, tracker: c.tracker }))) }))
     // Local only (.debug is git-ignored): the last round's outcome per machine, for tracing a ring that stays off.
     await $.fs.write(`${$.plugin.root}/.debug/machines.txt`, `${new Date(await $.clock.now()).toISOString()}\n${notes.join('\n')}\n`).catch(() => {})
   } finally {

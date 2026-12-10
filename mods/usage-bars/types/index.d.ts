@@ -13,7 +13,11 @@ export type View = { panel: 'cpu' | 'mem' | 'disk' | null; phase: 'looking' | 'r
 export type LoadShares = { test: number; codex: number; build: number; claude: number; other: number }
 export type LoadTop = { cpu: LoadShares; mem: LoadShares }
 export type Drive = { name: string; freeGb: number; totalGb: number }
-export type MachineRow = { name: string; drives?: Drive[]; cpu: number | null; memory: number | null; disk: number | null; at: number | null; diskFreeGb?: number | null; top?: LoadTop | null }
+export type JobKind = 'gate' | 'lane' | 'build' | 'test'
+export type Job = { kind: JobKind; ageS: number; quietS: number }
+/** What a machine is running: jobs (with how long each has done nothing), test slots, simulators and swap. */
+export type Ops = { jobs?: Job[]; slots?: { used: number; cap: number }; sims?: { booted: number; orphans: number }; swapGb?: number }
+export type MachineRow = { name: string; ops?: Ops; drives?: Drive[]; cpu: number | null; memory: number | null; disk: number | null; at: number | null; diskFreeGb?: number | null; top?: LoadTop | null }
 
 export type Segment = { name: string; tokens: number; kind: 'used' | 'free' | 'buffer' | 'deferred' }
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }

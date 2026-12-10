@@ -2,10 +2,9 @@
 // Read only. Process command lines are used on the machine that reads them to pick a kind
 // (gate, lane, build, test) and are never kept, so a prompt or a token in one never travels.
 
-export type JobKind = 'gate' | 'lane' | 'build' | 'test'
-/** A job as the card carries it: its kind, how long it has run, and how long its whole process tree has done nothing. */
-export type Job = { kind: JobKind; ageS: number; quietS: number }
-export type Ops = { jobs?: Job[]; slots?: { used: number; cap: number }; sims?: { booted: number; orphans: number }; swapGb?: number }
+import type { Job, JobKind, Ops } from '../types'
+
+export type { Job, JobKind, Ops }
 
 /** A job that has done nothing for this long is flagged. */
 export const STUCK_S = 600
@@ -196,3 +195,13 @@ export function span(s: number): string {
 }
 
 export const JOB_NAME: Record<JobKind, string> = { gate: 'gate', lane: 'Codex lane', build: 'build', test: 'tests' }
+
+/** Folds each machine's own entries back into the shared tracker; the others' entries stay as they were. */
+export function mergeTracker(base: Tracker, parts: { name: string; tracker: Tracker }[]): Tracker {
+  const out: Tracker = { ...base }
+  for (const { name, tracker } of parts) {
+    for (const k of Object.keys(out)) if (k.startsWith(`${name}:`)) delete out[k]
+    for (const [k, a] of Object.entries(tracker)) if (k.startsWith(`${name}:`)) out[k] = a
+  }
+  return out
+}
