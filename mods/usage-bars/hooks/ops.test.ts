@@ -81,8 +81,10 @@ test('O8 simulators come from the process list: one launchd_sim per booted devic
 })
 
 test('O9 the ssh probe never counts itself, and a job name never carries the command line', () => {
-  // The probe the machine runs is itself in its process list.
-  const self = ps(`77 1 00:01 0:00.01 sh -c ${REMOTE.slice(0, 160)}`, `78 77 00:01 0:00.01 awk ${REMOTE.slice(160, 360)}`)
+  // The probe the machine runs is itself in its process list: the shell line, and the awk that filters the list (ps cuts a line at 200 characters).
+  const awk = REMOTE.slice(REMOTE.indexOf("awk '{if"))
+  expect(awk.length).toBeGreaterThan(200)
+  const self = ps(`77 1 00:01 0:00.01 sh -c ${REMOTE.slice(0, 160)}`, `78 77 00:01 0:00.01 ${awk.slice(0, 200)}`, `79 77 00:01 0:00.01 ${REMOTE.slice(REMOTE.indexOf('echo @slots'), REMOTE.indexOf('echo @slots') + 200)}`)
   expect(readProcs(self).seen).toEqual([])
   expect(readProcs(self).sims).toEqual({ booted: 0, orphans: 0 })
   expect(jobKind('codex exec "my secret prompt sk-123"')).toBe('lane')
