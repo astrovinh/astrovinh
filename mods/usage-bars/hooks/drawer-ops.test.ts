@@ -145,3 +145,19 @@ test('X13 the words are plain: no em dashes, and the drawer carries no source pa
   expect(c.source + c.alt).not.toContain(String.fromCharCode(0x2014))
   expect(c.source).not.toMatch(/codex exec|\/home\/|sk-/)
 })
+
+test('X14 long machine names are cut to fit: no chip past the edge, no name over the disk text, no banner over its box', () => {
+  const rows = ['Collab Mini M4', 'MacBookPro26', 'Studio-Display-Mac'].map((name, i) => ({ name, ...base, ops: { slots: { used: 2, cap: 2 } }, at: i === 1 ? now - 3 * 86_400_000 : base.at }))
+  for (const w of [180, 217, 250, 287]) {
+    const c = draw(rows, w)
+    for (const m of c.source.matchAll(/<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)" height="14"/g)) expect(Number(m[1]) + Number(m[2]), `chip at ${w}`).toBeLessThanOrEqual(w)
+    for (const m of c.source.matchAll(/<text x="([\d.]+)" y="[\d.]+"([^>]*)>([^<]*)</g)) {
+      const x = Number(m[1])
+      const size = Number(/font-size="([\d.]+)"/.exec(m[2]!)?.[1] ?? 12)
+      const end = / text-anchor="end"/.test(m[2]!)
+      expect(end ? x - textWidth(m[3]!) * size / 10 : x, `${m[3]} at ${w}`).toBeGreaterThanOrEqual(0)
+      expect(end ? x : x + textWidth(m[3]!) * size / 10 * 0.85, `${m[3]} at ${w}`).toBeLessThanOrEqual(w)
+    }
+  }
+  expect(draw(rows, 217).source).toContain('...')
+})

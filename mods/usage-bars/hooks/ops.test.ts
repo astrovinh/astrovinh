@@ -155,3 +155,19 @@ test('O15 a Mac and a Linux answer each become ops on the card; a machine with n
   expect(span(2 * 3600 + 5 * 60)).toBe('2 h 5 min')
   expect(span(20)).toBe('under a min')
 })
+
+test('O16 only a command that runs the tool is a job: reading, searching or editing its file is not', () => {
+  for (const cmd of ['less /x/gate.sh', 'grep -rn jest src', 'vim test-slot.sh', 'cat /home/a/codex exec.txt', 'tail -f /tmp/xcodebuild.log', 'sh -c if [ x ]; then echo codex exec; fi', 'awk {if($0~/[g]ate[.]sh|[x]codebuild/)print}']) expect(jobKind(cmd), cmd).toBe(null)
+  expect(jobKind('bash /home/astro/runner/gate.sh api abc')).toBe('gate')
+  expect(jobKind('/usr/bin/env bash ~/runner/gate.sh api abc')).toBe('gate')
+  expect(jobKind('python3 -m pytest tests/')).toBe('test')
+  expect(jobKind('node /p/node_modules/.bin/jest --watch')).toBe('test')
+  expect(jobKind('/x/codex exec -m gpt')).toBe('lane')
+  expect(jobKind('/usr/bin/xcodebuild -project a')).toBe('build')
+})
+
+test('O17 an absurd number on a card is dropped, so the drawer never prints swap 1e+308 GB', () => {
+  expect(cleanOps({ swapGb: 1e308 })).toBe(undefined)
+  expect(cleanOps({ jobs: [{ kind: 'gate', ageS: 1e12, quietS: 0 }] })!.jobs).toEqual([])
+  expect(cleanOps({ swapGb: 4.2 })!.swapGb).toBe(4.2)
+})

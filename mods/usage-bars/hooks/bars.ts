@@ -514,6 +514,13 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
     const a = age(r)
     return a === null ? 'none' : a >= UNREACHABLE_MS && a > stale ? 'down' : a > stale ? 'off' : 'up'
   }
+  /** `text` cut to fit `px` css pixels at `font` size, with three dots; names and banners never run past the edge. */
+  const fit = (text: string, px: number, font: number) => {
+    if (textWidth(text) * font / 10 <= px) return text
+    let t = text
+    while (t.length > 1 && textWidth(`${t}...`) * font / 10 > px) t = t.slice(0, -1)
+    return `${t}...`
+  }
   const quiet = (ms: number) => (ms < 60_000 ? 'under a min' : ago(ms).replace(/ ago$/, ''))
   const upRows = rows.filter(r => state(r) === 'up')
   const watched = (name: string) => watch.some(w => w.toLowerCase() === name.toLowerCase())
@@ -523,14 +530,15 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
   const down = rows.filter(r => state(r) === 'down')
   if (down.length) {
     const text = [...down.slice(0, 2).map(r => `${r.name} unreachable for ${quiet(now - r.at!)}`), ...(down.length > 2 ? [`+${down.length - 2} more`] : [])].join(', ')
-    parts.push(`<rect x="${PAD}" y="${cursor}" width="${width - PAD * 2}" height="20" rx="6" fill="rgba(247,118,142,0.16)"/><text x="${PAD + 9}" y="${cursor + 14}" font-size="10.5" fill="${RED}">${esc(text)}</text>`)
+    parts.push(`<rect x="${PAD}" y="${cursor}" width="${width - PAD * 2}" height="20" rx="6" fill="rgba(247,118,142,0.16)"/><text x="${PAD + 9}" y="${cursor + 14}" font-size="10.5" fill="${RED}">${esc(fit(text, width - PAD * 2 - 18, 10.5))}</text>`)
     cursor += 28
   }
 
   // Geometry. Wide: name, CPU bar, memory bar, disk. Narrow: the same on two lines.
+  const nameOf = (r: MachineRow) => fit(r.name, Math.max(40, width * 0.3), 13)
   const chipText = (r: MachineRow) => (r.ops?.slots ? `${r.ops.slots.used}/${r.ops.slots.cap}` : '')
   const chipW = (r: MachineRow) => (chipText(r) ? textWidth(chipText(r)) * 0.95 + 12 : 0)
-  const nameBlock = 13 + Math.max(0, ...rows.map(r => textWidth(r.name) * 1.3 + (chipW(r) ? chipW(r) + 8 : 0))) + 10
+  const nameBlock = 13 + Math.max(0, ...rows.map(r => textWidth(nameOf(r)) * 1.3 + (chipW(r) ? chipW(r) + 8 : 0))) + 10
   const diskTexts = upRows.filter(r => r.diskFreeGb != null).map(r => diskLabel(r, 9999))
   const diskW = Math.min(width * 0.34, Math.max(60, ...diskTexts.map(t => textWidth(t) * 1.1)) + 6)
   const pctW = 34
@@ -592,16 +600,16 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
     if (i) parts.push(`<line x1="${PAD}" y1="${y - 8}" x2="${width - PAD}" y2="${y - 8}" stroke="${TRACK}" stroke-width="0.6"/>`)
     const dot = st === 'up' ? GREEN : st === 'down' ? RED : FAINT
     parts.push(`<circle cx="${PAD + 3}" cy="${y + 8}" r="3" fill="${dot}"/>`)
-    parts.push(`<text x="${indent}" y="${y + 12}" font-size="13" font-weight="600" fill="${up || st === 'down' ? NAME : FAINT}">${esc(r.name)}</text>`)
+    parts.push(`<text x="${indent}" y="${y + 12}" font-size="13" font-weight="600" fill="${up || st === 'down' ? NAME : FAINT}">${esc(nameOf(r))}</text>`)
     if (up && chipText(r)) {
-      const cxp = indent + textWidth(r.name) * 1.3 + 8
+      const cxp = indent + textWidth(nameOf(r)) * 1.3 + 8
       parts.push(`<rect x="${cxp}" y="${y + 2}" width="${chipW(r)}" height="14" rx="7" fill="${TRACK}"/><text x="${cxp + chipW(r) / 2}" y="${y + 12.2}" text-anchor="middle" font-size="9.5" fill="${INK}">${chipText(r)}</text>`)
     }
     // Right end: the disk as free / size, or why there is none.
     const right = width - PAD
     if (up && r.diskFreeGb != null) {
       const total = diskTotalGb(r.disk, r.diskFreeGb)
-      const taken = compact ? indent + textWidth(r.name) * 1.3 + (chipW(r) ? chipW(r) + 8 : 0) + 10 : diskW + 0
+      const taken = compact ? indent + textWidth(nameOf(r)) * 1.3 + (chipW(r) ? chipW(r) + 8 : 0) + 10 : diskW + 0
       parts.push(`<text x="${right}" y="${y + 12}" text-anchor="end" font-size="11" fill="${DISK_COLOR[diskLevel(r.diskFreeGb, total)]}">${diskLevel(r.diskFreeGb, total) === 'ok' ? '' : '! '}${diskLabel(r, compact ? width - PAD - taken : diskW)}</text>`)
     } else if (up) {
       parts.push(`<text x="${right}" y="${y + 12}" text-anchor="end" font-size="11" fill="${FAINT}">${Math.round(r.disk ?? 0)}% disk used</text>`)

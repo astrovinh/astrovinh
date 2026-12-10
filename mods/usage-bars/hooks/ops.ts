@@ -28,13 +28,18 @@ export function clockS(text: string): number | null {
   return Number(m[1] ?? 0) * 86400 + hr * 3600 + mi * 60 + sec + (m[3] ? Number(`0.${m[3]}`) : 0)
 }
 
-/** The kind of job a command line is, or null. A gate wraps jest, so only the outermost one counts as the job. */
+/** The kind of job a command line is, or null. Only a command that RUNS the tool counts: `less gate.sh` or `grep jest src` do not. */
 export function jobKind(command: string): JobKind | null {
-  const head = command.split(' --')[0]!
-  if (/(^|[/\s])gate\.sh(\s|$)/.test(head)) return 'gate'
-  if (/(^|[/\s])codex\s+exec(\s|$)/.test(head)) return 'lane'
-  if (/(^|[/\s])xcodebuild(\s|$)/.test(head)) return 'build'
-  if (/(^|[/\s])(jest|pytest|vitest|test-slot\.sh)(\.js)?(\s|$)/.test(head)) return 'test'
+  const tokens = command.split(' --')[0]!.trim().split(/\s+/)
+  const base = (t: string | undefined) => (t ?? '').split('/').pop() ?? ''
+  let i = 0
+  // Step over an interpreter and its options: `bash gate.sh`, `node .bin/jest`, `python -m pytest`.
+  while (i < tokens.length && (/^(bash|sh|zsh|node|python3?|deno|bun|env)$/.test(base(tokens[i])) || (i > 0 && tokens[i]!.startsWith('-')))) i += 1
+  const prog = base(tokens[i])
+  if (prog === 'gate.sh') return 'gate'
+  if (prog === 'codex' && tokens[i + 1] === 'exec') return 'lane'
+  if (prog === 'xcodebuild') return 'build'
+  if (/^(jest|pytest|vitest|test-slot\.sh)(\.js)?$/.test(prog)) return 'test'
   return null
 }
 
@@ -167,7 +172,7 @@ export function buildOps(a: OpsInput): { ops: Ops; tracker: Tracker } | null {
 }
 
 const KINDS: JobKind[] = ['gate', 'lane', 'build', 'test']
-const nonNeg = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0
+const nonNeg = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e8
 
 /** A card's ops from outside: anything off is dropped, the list is capped, and unknown fields are ignored. */
 export function cleanOps(raw: any): Ops | undefined {

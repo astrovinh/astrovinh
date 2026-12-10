@@ -483,7 +483,9 @@ test('free space is written as free / whole size, in terabytes past 1000 GB, and
   expect(bars.machinesSvg(row, now, 1.15, 330, 90_000).source).toContain('>269 / 996 GB</text>')
   // A drawer whose column is too tight for both numbers keeps the free space alone.
   const big = [{ ...row[0]!, name: 'MacStudioLongName', disk: 80, diskFreeGb: 316 }]
-  expect(bars.machinesSvg(big, now, 1.15, 250, 90_000).source).toContain('>316 GB free</text>')
+  expect(bars.machinesSvg(big, now, 1, 170, 90_000).source).toContain('>316 GB free</text>')
+  // A long name is cut to make room, so the same disk shows both numbers a little wider.
+  expect(bars.machinesSvg(big, now, 1, 217, 90_000).source).toContain('>316 GB / 1.6 TB</text>')
   // A card with no used share cannot give a size, so it shows free space alone.
   expect(bars.machinesSvg([{ ...row[0]!, disk: null }], now, 1.15, 330, 90_000).source).toContain('>269 GB free</text>')
 })
