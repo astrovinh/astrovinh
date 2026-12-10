@@ -248,7 +248,7 @@ test('desktop All opens the machines drawer, and a pill closes it again', async 
     await ui.press({ key: 'usage-machines' })
     expect(state.machinesOpen).toBe(true)
     await ui.redraw()
-    expect(await svgAlts(ui)).toContain('26 CPU 18%, memory 71%, disk 83%; PC CPU 91%, memory 40%, disk 30%; 21 off; M2 off')
+    expect(await svgAlts(ui)).toContain('26 CPU 18%, memory 71%, disk 83%, memory low, 29% free; PC CPU 91%, memory 40%, disk 30%; 21 off; M2 off')
     await ui.press({ key: 'usage-cpu' })
     expect(state.machinesOpen).toBe(false)
     expect(state.panel).toBe('cpu')

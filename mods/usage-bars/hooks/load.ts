@@ -7,7 +7,7 @@ export type Top = { cpu: Shares; mem: Shares }
 
 export const KINDS: Kind[] = ['test', 'codex', 'build', 'claude', 'other']
 export const KIND_NAME: Record<Kind, string> = { test: 'Tests / gates', codex: 'Codex', build: 'Build', claude: 'Claude', other: 'Other' }
-export const LOAD_COLOR: Record<Kind, string> = { test: '#9ccf6a', codex: '#b58cf0', build: '#6aa8ff', claude: '#e07fb8', other: '#7d828b' }
+export const LOAD_COLOR: Record<Kind, string> = { test: '#9ccf6a', codex: '#b58cf0', build: '#6aa8ff', claude: '#4fc9bd', other: '#7d828b' }
 
 /** The ps columns this reads: CPU share of one core, resident KB, then the command. Works on a Mac and on Linux. */
 export const PS_TOP = ['ps', '-A', '-ww', '-o', '%cpu=,rss=,command=']

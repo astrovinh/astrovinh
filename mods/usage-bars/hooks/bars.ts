@@ -493,6 +493,7 @@ const DISK_COLOR = { low: '#f7768e', tight: '#e0af68', ok: INK }
 const GREEN = '#9ece6a'
 const RED = '#f7768e'
 const AMBER = '#e0af68'
+const NAME = '#a9a9a9'
 /** A machine silent this long is unreachable: red, not just grey. */
 export const UNREACHABLE_MS = 120_000
 /** Memory is judged by what is left: under this share free is amber. */
@@ -513,7 +514,7 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
     const a = age(r)
     return a === null ? 'none' : a >= UNREACHABLE_MS && a > stale ? 'down' : a > stale ? 'off' : 'up'
   }
-  const quiet = (ms: number) => ago(ms).replace(/ ago$/, '')
+  const quiet = (ms: number) => (ms < 60_000 ? 'under a min' : ago(ms).replace(/ ago$/, ''))
   const upRows = rows.filter(r => state(r) === 'up')
   const watched = (name: string) => watch.some(w => w.toLowerCase() === name.toLowerCase())
 
@@ -521,7 +522,7 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
   // Unreachable machines get one red banner, never mixed into anything else.
   const down = rows.filter(r => state(r) === 'down')
   if (down.length) {
-    const text = [...down.slice(0, 2).map(r => `${r.name} unreachable ${quiet(now - r.at!)}`), ...(down.length > 2 ? [`+${down.length - 2} more`] : [])].join(', ')
+    const text = [...down.slice(0, 2).map(r => `${r.name} unreachable for ${quiet(now - r.at!)}`), ...(down.length > 2 ? [`+${down.length - 2} more`] : [])].join(', ')
     parts.push(`<rect x="${PAD}" y="${cursor}" width="${width - PAD * 2}" height="20" rx="6" fill="rgba(247,118,142,0.16)"/><text x="${PAD + 9}" y="${cursor + 14}" font-size="10.5" fill="${RED}">${esc(text)}</text>`)
     cursor += 28
   }
@@ -567,17 +568,19 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
     }
     if (tickAt !== undefined) parts.push(`<line x1="${x + (w * tickAt) / 100}" y1="${y - 2.5}" x2="${x + (w * tickAt) / 100}" y2="${y + MB + 2.5}" stroke="${tickColor ?? INK}" stroke-width="1"/>`)
   }
-  /** Items flow left to right and wrap inside `room`; each line is 13 px. Returns the lines used. */
+  /** Items flow left to right, joined by a dot inside one text per line so the spacing is natural; lines wrap inside `room`. Returns the lines used. */
   const flow = (items: { text: string; color: string }[], x0: number, y: number, room: number) => {
-    let x = x0
-    let line = 0
+    const lines: { text: string; color: string }[][] = []
+    let used = 0
     for (const it of items) {
-      const w = textWidth(it.text) * 1.0
-      if (x > x0 && x + w > x0 + room) { x = x0; line += 1 }
-      parts.push(`<text x="${x}" y="${y + line * 13}" font-size="10" fill="${it.color}">${esc(it.text)}</text>`)
-      x += w + 16
+      const w = textWidth(it.text) + textWidth(' \u00b7 ')
+      if (lines.length && used + w <= room) { lines[lines.length - 1]!.push(it); used += w } else { lines.push([it]); used = w }
     }
-    return items.length ? line + 1 : 0
+    lines.forEach((line, n) => {
+      const spans = line.map((it, k) => `${k ? `<tspan fill="${FAINT}"> \u00b7 </tspan>` : ''}<tspan fill="${it.color}">${esc(it.text)}</tspan>`).join('')
+      parts.push(`<text x="${x0}" y="${y + n * 13}" font-size="10">${spans}</text>`)
+    })
+    return lines.length
   }
   const indent = PAD + 13
   const room = width - indent - PAD
@@ -589,7 +592,7 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
     if (i) parts.push(`<line x1="${PAD}" y1="${y - 8}" x2="${width - PAD}" y2="${y - 8}" stroke="${TRACK}" stroke-width="0.6"/>`)
     const dot = st === 'up' ? GREEN : st === 'down' ? RED : FAINT
     parts.push(`<circle cx="${PAD + 3}" cy="${y + 8}" r="3" fill="${dot}"/>`)
-    parts.push(`<text x="${indent}" y="${y + 12}" font-size="13" font-weight="600" fill="${up || st === 'down' ? INK : FAINT}">${esc(r.name)}</text>`)
+    parts.push(`<text x="${indent}" y="${y + 12}" font-size="13" font-weight="600" fill="${up || st === 'down' ? NAME : FAINT}">${esc(r.name)}</text>`)
     if (up && chipText(r)) {
       const cxp = indent + textWidth(r.name) * 1.3 + 8
       parts.push(`<rect x="${cxp}" y="${y + 2}" width="${chipW(r)}" height="14" rx="7" fill="${TRACK}"/><text x="${cxp + chipW(r) / 2}" y="${y + 12.2}" text-anchor="middle" font-size="9.5" fill="${INK}">${chipText(r)}</text>`)
@@ -599,11 +602,11 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
     if (up && r.diskFreeGb != null) {
       const total = diskTotalGb(r.disk, r.diskFreeGb)
       const taken = compact ? indent + textWidth(r.name) * 1.3 + (chipW(r) ? chipW(r) + 8 : 0) + 10 : diskW + 0
-      parts.push(`<text x="${right}" y="${y + 12}" text-anchor="end" font-size="11" fill="${DISK_COLOR[diskLevel(r.diskFreeGb, total)]}">${diskLabel(r, compact ? width - PAD - taken : diskW)}</text>`)
+      parts.push(`<text x="${right}" y="${y + 12}" text-anchor="end" font-size="11" fill="${DISK_COLOR[diskLevel(r.diskFreeGb, total)]}">${diskLevel(r.diskFreeGb, total) === 'ok' ? '' : '! '}${diskLabel(r, compact ? width - PAD - taken : diskW)}</text>`)
     } else if (up) {
       parts.push(`<text x="${right}" y="${y + 12}" text-anchor="end" font-size="11" fill="${FAINT}">${Math.round(r.disk ?? 0)}% disk used</text>`)
     } else {
-      const text = st === 'none' ? 'no reading yet' : st === 'down' ? `unreachable ${quiet(now - r.at!)}` : `off, ${ago(now - r.at!)}`
+      const text = st === 'none' ? 'no reading yet' : st === 'down' ? `unreachable for ${quiet(now - r.at!)}` : `off, seen ${ago(now - r.at!)}`
       parts.push(`<text x="${right}" y="${y + 12}" text-anchor="end" font-size="10.5" fill="${st === 'down' ? RED : FAINT}">${text}</text>`)
     }
     const by = compact ? y + 24 : y + 6
@@ -621,17 +624,18 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
         items.push({ text: stuck ? `! ${JOB_NAME[j.kind]} \u00b7 no CPU ${span(j.quietS)}` : `${JOB_NAME[j.kind]} \u00b7 ${span(j.ageS)}`, color: stuck ? AMBER : INK })
       })
       if (jobs.length > 3) items.push({ text: `+${jobs.length - 3} more`, color: FAINT })
-      if (lowMem) items.push({ text: `free ${Math.round(100 - r.memory!)}%, under the ${MEM_FLOOR_FREE}% floor`, color: AMBER })
-      if ((r.ops?.swapGb ?? 0) > 1) items.push({ text: `swap ${r.ops!.swapGb!.toFixed(1)} GB`, color: lowMem ? AMBER : FAINT })
+      if (lowMem) items.push({ text: `! free ${Math.round(100 - r.memory!)}%, under the ${MEM_FLOOR_FREE}% floor`, color: AMBER })
+      if ((r.ops?.swapGb ?? 0) > 1) items.push({ text: `swap ${r.ops!.swapGb!.toFixed(1)} GB`, color: FAINT })
       const sims = r.ops?.sims
       const working = jobs.some(j => j.kind === 'build' || j.kind === 'test' || j.kind === 'gate' || j.kind === 'lane')
-      if (sims && sims.booted > 0 && !working) items.push({ text: `${sims.booted} sim${sims.booted > 1 ? 's' : ''} booted`, color: AMBER })
-      if (sims && sims.orphans > 0) items.push({ text: `${sims.orphans} orphan sim process${sims.orphans > 1 ? 'es' : ''}`, color: AMBER })
-      for (const d of r.drives ?? []) if (watched(d.name) && diskLevel(d.freeGb, d.totalGb) === 'low') items.push({ text: `${d.name} low, ${freeText(d.freeGb)}`, color: RED })
+      if (sims && sims.booted > 0 && !working) items.push({ text: `! ${sims.booted} sim${sims.booted > 1 ? 's' : ''} booted`, color: AMBER })
+      if (sims && sims.orphans > 0) items.push({ text: `! ${sims.orphans} orphan sim process${sims.orphans > 1 ? 'es' : ''}`, color: AMBER })
+      for (const d of r.drives ?? []) if (watched(d.name) && diskLevel(d.freeGb, d.totalGb) === 'low') items.push({ text: `! ${d.name} low, ${freeText(d.freeGb)}`, color: RED })
       used += flow(items, indent, y + used + 4, room) * 13
       used += items.length ? 4 : 0
       // Each drive on a grid of equal columns, dim, so wrapped lines line up.
-      const list = [...(r.drives ?? [])].sort((a, b) => a.name.localeCompare(b.name)).map(d => ({ d, text: `${d.name} ${driveOf(d.freeGb, d.totalGb)}` }))
+      const alerted = (d: { name: string; freeGb: number; totalGb: number }) => watched(d.name) && diskLevel(d.freeGb, d.totalGb) === 'low'
+      const list = (r.drives ?? []).filter(d => !alerted(d)).sort((a, b) => a.name.localeCompare(b.name)).map(d => ({ d, text: `${d.name} ${driveOf(d.freeGb, d.totalGb)}` }))
       if (list.length) {
         const colW = Math.max(...list.map(t => textWidth(t.text))) + 14
         const perLine = Math.max(1, Math.floor((room + 14) / colW))
@@ -655,26 +659,29 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
       const w = 10 + textWidth(KIND_NAME[k])
       if (x + w > width - PAD && x > PAD) { x = PAD; line += 1 }
       const y = y0 + line * 14
-      parts.push(`<circle cx="${x + 3}" cy="${y + 5}" r="3" fill="${LOAD_COLOR[k]}"/><text x="${x + 10}" y="${y + 9}" font-size="10" fill="${FAINT}">${KIND_NAME[k]}</text>`)
+      parts.push(`<rect x="${x}" y="${y + 2}" width="6" height="6" rx="1.5" fill="${LOAD_COLOR[k]}"/><text x="${x + 10}" y="${y + 9}" font-size="10" fill="${FAINT}">${KIND_NAME[k]}</text>`)
       x += w + 14
     }
     height = y0 + line * 14 + 20
   }
-  const p = (n: number | null) => (n === null ? 'no reading' : `${Math.round(n)}%`)
+  const p = (n: number | null) => (n === null ? 'unknown' : `${Math.round(n)}%`)
   const who = (v: number | null, s: Shares | undefined) => {
     const top = v === null || !s ? [] : scaled(s, v).filter(g => g.pct >= 5).sort((a, b) => b.pct - a.pct).slice(0, 2)
     return top.length ? ` (${top.map(g => `${KIND_NAME[g.kind]} ${Math.round(g.pct)}%`).join(', ')})` : ''
   }
   const alt = rows.map(r => {
     const st = state(r)
-    if (st === 'down') return `${r.name} unreachable ${quiet(now - r.at!)}`
+    if (st === 'down') return `${r.name} unreachable for ${quiet(now - r.at!)}`
     if (st !== 'up') return `${r.name} off`
     const total = diskTotalGb(r.disk, r.diskFreeGb)
     const level = r.diskFreeGb != null ? diskLevel(r.diskFreeGb, total) : 'ok'
     const disk = r.diskFreeGb != null ? `${total === null ? freeText(r.diskFreeGb) : freeOf(r.diskFreeGb, total) + ' free'}${level === 'ok' ? '' : `, ${level}`}` : p(r.disk)
     const jobs = (r.ops?.jobs ?? []).slice(0, 3).map(j => `${JOB_NAME[j.kind]} ${span(j.ageS)}${j.quietS >= STUCK_S ? `, no CPU ${span(j.quietS)}` : ''}`)
-    const slots = r.ops?.slots ? `, slots ${r.ops.slots.used} of ${r.ops.slots.cap}` : ''
-    return `${r.name} CPU ${p(r.cpu)}${who(r.cpu, r.top?.cpu)}, memory ${p(r.memory)}${who(r.memory, r.top?.mem)}, disk ${disk}${slots}${jobs.length ? `, running ${jobs.join(' and ')}` : ''}`
+    const slots = r.ops?.slots ? `, test slots ${r.ops.slots.used} of ${r.ops.slots.cap} in use` : ''
+    const memLow = r.memory !== null && 100 - r.memory < MEM_FLOOR_FREE ? `, memory low, ${Math.round(100 - r.memory)}% free` : ''
+    const swap = (r.ops?.swapGb ?? 0) > 1 ? `, swap ${r.ops!.swapGb!.toFixed(1)} GB in use` : ''
+    const sims = r.ops?.sims && (r.ops.sims.booted > 0 || r.ops.sims.orphans > 0) ? `, ${r.ops.sims.booted} simulators booted, ${r.ops.sims.orphans} leftover sim processes` : ''
+    return `${r.name} CPU ${p(r.cpu)}${who(r.cpu, r.top?.cpu)}, memory ${p(r.memory)}${who(r.memory, r.top?.mem)}, disk ${disk}${memLow}${swap}${sims}${slots}${jobs.length ? `, running ${jobs.join(' and ')}` : ''}`
   }).join('; ') || 'No machines yet'
   return { source: svgOpen(width, height, scale, 12) + parts.join('') + '</svg>', alt, width: maxWidth, height: height * scale }
 }
