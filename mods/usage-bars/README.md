@@ -62,6 +62,14 @@ A launcher can tell the drawer what a job is called, when its log last grew, and
 - `start`: epoch seconds, not milliseconds. Strongly advised for running jobs.
 - `log`: an absolute path to a regular file. Seconds since it last changed shows as "no output N min" (amber from 10 min).
 
+Launchers do not have to write the files by hand: `bin/lane-job.sh` does it (plain `sh`, macOS and Linux). Wrap a command and the record exists only while it runs, even if it crashes:
+
+    ~/astrovinh/mods/usage-bars/bin/lane-job.sh run "gate api" gate /tmp/gate-api.log -- bash gate.sh api abc123
+    T=$(lane-job.sh wait "gate viasr" gate)    # job is waiting for a slot
+    lane-job.sh clear "$T"                      # it started or gave up
+
+A machine without the repo (the PC) just needs that one file copied anywhere on its PATH or into `~/runner`.
+
 An amber "has a free slot, N waiting" banner shows when a machine has an open test slot and something waiting for two readings in a row. The mod only reads these files, never runs anything in them, reads at most 40 of them and 20 lines of each, and sends only the name, kind, age and seconds since output, never paths or contents. Details and every case: `docs/case-map-job-records.md`.
 
 ## Cleanup
