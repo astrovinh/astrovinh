@@ -161,6 +161,12 @@ test('J22 to J25 an idle slot with work waiting is one amber banner; a full queu
   expect(draw([{ name: 'PC', ...base, ops: { queue: ['a'], idleWaitS: 99 } }]).source).toContain('>waiting: a</tspan>')
 })
 
+test('J22b several machines with a free slot share one banner, joined by a middle dot', () => {
+  const m = (name: string, n: number) => ({ name, ...base, ops: { slots: { used: 0, cap: 2 }, queue: Array.from({ length: n }, (_, i) => `g${i}`), idleWaitS: 99 } })
+  const c = draw([m('PC', 2), m('21', 1), m('M4', 3)], 700)
+  expect(c.source).toContain(`>PC has a free slot, 2 jobs waiting ${DOT} 21 has a free slot, 1 job waiting ${DOT} +1 more</text>`)
+})
+
 test('J23 an unreachable machine wins: only its red banner shows', () => {
   const c = draw([{ name: 'PC', ...base, ops: { slots: { used: 0, cap: 2 }, queue: ['a'], idleWaitS: 99 } }, { name: 'M2', ...base, at: 1_000_000 }])
   expect(c.source).toContain('unreachable for')
