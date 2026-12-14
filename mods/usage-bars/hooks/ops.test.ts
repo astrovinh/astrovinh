@@ -1,5 +1,5 @@
 import { test, expect } from 'claude-code/testing'
-import { buildOps, clockS, cleanOps, jobKind, parseSlots, parseSwapGb, parseTracker, readProcs, span, STUCK_S, track } from './ops'
+import { JOBS_SH, buildOps, clockS, cleanOps, jobKind, parseSlots, parseSwapGb, parseTracker, readProcs, span, STUCK_S, track } from './ops'
 import { parseCard, parseRemote, REMOTE } from './machines'
 
 // pid ppid etime time command
@@ -135,7 +135,7 @@ test('O14 the ssh script lists jobs on a Mac and on Linux, finds slots without a
   expect(REMOTE).not.toContain('claude-test-slots/slot-*')
   expect(REMOTE).not.toContain('simctl')
   expect(REMOTE).toContain('sysctl -n vm.swapusage')
-  expect(REMOTE.length).toBeLessThan(4800)
+  expect(REMOTE.length).toBeLessThan(5200)
 })
 
 test('O15 a Mac and a Linux answer each become ops on the card; a machine with no ops section still draws', () => {
@@ -170,4 +170,17 @@ test('O17 an absurd number on a card is dropped, so the drawer never prints swap
   expect(cleanOps({ swapGb: 1e308 })).toBe(undefined)
   expect(cleanOps({ jobs: [{ kind: 'gate', ageS: 1e12, quietS: 0 }] })!.jobs).toEqual([])
   expect(cleanOps({ swapGb: 4.2 })!.swapGb).toBe(4.2)
+})
+
+test('P1 to P3 the job reader looks in this user folder and in every user folder under /home, once each, without a glob, and never runs a record', () => {
+  // The PC's lanes run as another user than the one ssh logs in as; this was proved by running the script over a fake /home with two users (sh and zsh).
+  expect(JOBS_SH).toContain('"$HOME/.claude/lane-jobs"')
+  expect(JOBS_SH).toContain('find /home -maxdepth 1 -mindepth 1')
+  expect(JOBS_SH).toContain("awk '!s[$0]++'")
+  const bare = JOBS_SH.replace(/'[^']*'/g, '').replace(/"[^"]*"/g, '')
+  expect(/[*?]\//.test(bare)).toBe(false)
+  expect(/(^|[;| ])(eval|source|\.)\s/.test(bare)).toBe(false)
+  // One clock line per answer, and still nothing printed when no folder exists.
+  expect(JOBS_SH.match(/jobnow/g)).toHaveLength(1)
+  expect(JOBS_SH).toContain('if [ -n "$ds" ]; then')
 })

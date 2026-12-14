@@ -436,14 +436,14 @@ test('the All drawer colors each bar by what uses it and shows the disk as space
     { name: 'M4', cpu: 10, memory: 10, disk: 10, at: now }
   ]
   const card = bars.machinesSvg(rows, now, 1.15, 600, 90_000)
-  expect(card.alt).toBe('26 CPU 70% (Build 43%, Tests / gates 22%), memory 40% (Tests / gates 10%, Build 10%), disk 316 GB / 1.6 TB free; PC CPU 20%, memory 30%, disk 9.4 / 188 GB free, low; M2 CPU 10%, memory 10%, disk 42 / 280 GB free, tight; M4 CPU 10%, memory 10%, disk 10%')
+  expect(card.alt).toBe('26 CPU 70% (Build 43%, Tests 22%), memory 40% (Tests 10%, Build 10%), disk 316 GB / 1.6 TB free; PC CPU 20%, memory 30%, disk 9.4 / 188 GB free, low; M2 CPU 10%, memory 10%, disk 42 / 280 GB free, tight; M4 CPU 10%, memory 10%, disk 10%')
   // Free space shows with the disk's whole size when it fits, and is colored red under 40 GB (or 15%) and amber under 60 GB; plenty stays plain. No "low" or "tight" word: the color says it.
   expect(card.source).toMatch(/fill="#f7768e">! 9\.4( GB free| \/ 188 GB)</)
   expect(card.source).toMatch(/fill="#e0af68">! 42( GB free| \/ 280 GB)</)
   expect(card.source).toMatch(/fill="#8b8b8b">316( GB free| GB \/ 1\.6 TB)</)
   // Bars use the kind colors, and a legend names only the kinds on show.
   for (const c of ['#6aa8ff', '#9ccf6a', '#7d828b']) expect(card.source).toContain(`fill="${c}"`)
-  for (const n of ['Build', 'Tests / gates', 'Other']) expect(card.source).toContain(`>${n}</text>`)
+  for (const n of ['Build', 'Tests', 'Other']) expect(card.source).toContain(`>${n}</text>`)
   expect(card.source).not.toContain('>Simulator</text>')
   // A machine with no breakdown keeps its single severity bar, and no card draws wider than the drawer.
   expect(card.source).toContain('fill="#9ece6a"')

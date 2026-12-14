@@ -28,7 +28,7 @@ const spend = atom({ plugin: 'usage-bars', key: 'spend' } as const, null as Spen
 const system = atom({ plugin: 'usage-bars', key: 'system' } as const, null as System | null)
 const openPanel = atom({ plugin: 'usage-bars', key: 'panel' } as const, null as Panel | null)
 const weekOpen = atom({ plugin: 'usage-bars', key: 'weekOpen' } as const, false)
-const aiOpen = atom({ plugin: 'usage-bars', key: 'aiOpen' } as const, null as 'codex' | 'gemini' | null)
+const aiOpen = atom({ plugin: 'usage-bars', key: 'aiOpen' } as const, null as 'codex' | 'codex2' | 'gemini' | null)
 const machines = atom({ plugin: 'usage-bars', key: 'machines' } as const, [] as MachineRow[])
 const machinesOpen = atom({ plugin: 'usage-bars', key: 'machinesOpen' } as const, false)
 
@@ -288,7 +288,7 @@ export const register: Register = on => {
     if (e.surface === 'desktop') {
       const { Box, Svg, Button, Text } = $.ui.resolve(e)
       const rows = await read($, machines)
-      const input = { day, week, segments: segs, contextPercent: pct, spend: spent, system: sys, now, ai: freshestAi(rows) }
+      const input = { day, week, segments: segs, contextPercent: pct, spend: spent, system: sys, now, ai: freshestAi(rows, now) }
       const rings = rows.map(r => {
         const load = [r.cpu, r.memory].filter((n): n is number => n !== null)
         return { name: r.name, load: load.length ? Math.max(...load) : null, off: r.at === null || now - r.at > STALE_MS }
@@ -308,7 +308,7 @@ export const register: Register = on => {
           await update($, aiOpen, () => null)
           return update($, weekOpen, open => !open)
         }
-        if (panel === 'codex' || panel === 'gemini') {
+        if (panel === 'codex' || panel === 'codex2' || panel === 'gemini') {
           await update($, weekOpen, () => false)
           return update($, aiOpen, cur => (cur === panel ? null : panel))
         }

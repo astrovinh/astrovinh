@@ -111,10 +111,10 @@ test('X10 an unreachable machine shows no jobs, slots, bars or alerts, so nothin
 
 test('X11 booted simulators raise an alert only while nothing is using them, and leftover services are orphans', () => {
   const sims = { booted: 2, orphans: 0 }
-  expect(draw([{ name: '26', ...base, ops: { sims } }]).source).toContain('>! 2 sims booted</tspan>')
+  expect(draw([{ name: '26', ...base, ops: { sims } }]).source).toContain('>! 2 simulators booted</tspan>')
   expect(draw([{ name: '26', ...base, ops: { sims, jobs: [{ kind: 'build', ageS: 100, quietS: 0 }] } }]).source).not.toContain('booted')
-  expect(draw([{ name: '26', ...base, ops: { sims: { booted: 1, orphans: 0 } } }]).source).toContain('>! 1 sim booted</tspan>')
-  expect(draw([{ name: '26', ...base, ops: { sims: { booted: 0, orphans: 3 } } }]).source).toContain('>! 3 orphan sim processes</tspan>')
+  expect(draw([{ name: '26', ...base, ops: { sims: { booted: 1, orphans: 0 } } }]).source).toContain('>! 1 simulator booted</tspan>')
+  expect(draw([{ name: '26', ...base, ops: { sims: { booted: 0, orphans: 3 } } }]).source).toContain('>! 3 leftover simulator processes</tspan>')
   expect(draw([{ name: '26', ...base, ops: { sims: { booted: 0, orphans: 0 } } }]).source).not.toContain(AMBER)
 })
 

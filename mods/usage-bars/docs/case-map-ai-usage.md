@@ -103,3 +103,25 @@ callers (counted above), actors (Astro on any of five machines; a machine with n
 | M13 | access | `gemini.json` is a link to a credential file | link is skipped, 400 bytes read at most | ai.test C3 + manual symlink run |
 | M14 | access | screen readers on the native percent | the picture's description names every drawn group; the native button text is the percent (host limit: a button has no separate label) | usage-groups F5 |
 | M15 | lifecycle | a detail left open when its group is dropped or expires | detail hides with its group | register M15 |
+
+## Second Codex login (Astro, 13 Dec: "can we show both if there are two accounts?"; picture approved the same day)
+
+Decisions: logins are told apart by renewal time; shown only when both are live; at most two groups, ordered by renewal time; the second drops first when narrow; names come from the folder owner.
+
+| # | Category | Case | Decision | Test |
+|---|---|---|---|---|
+| T1 | actors | two logins on one machine (the PC) | one reading per login folder, both drawn | ai.test T1, T9 |
+| T2 | actors | one login read on two machines | one group, newest reading wins | ai.test T2 |
+| T3 | time | an old login's window has renewed | not a group; it never takes a place | ai.test T3 |
+| T4 | data | three or more logins | two drawn (renewing first); reader keeps three lines at most | ai.test T4, T9 |
+| T5 | concurrency | which machine answers first or reads newest | order is by renewal time only, so nothing flips | ai.test T5 |
+| T6 | data | a reading with no renewal time | its own group, last | ai.test T6 |
+| T7 | time | card older than the reading | reading time capped at the card time | ai.test T7 |
+| T8 | time | a window renews between two draws | the other login moves up | ai.test T8 |
+| T9 | access | folder owner name on the line | plain characters, 12 long, never more than 3 lines per machine | ai.test T9 |
+| T10 | layout | band at 17 to 300 columns with a second login | drop order week+codex+codex2+gemini, then gemini, codex, rings | usage-groups T10, E1 sweep |
+| T11 | copy | detail line with two logins | names the login number and the owner; one login unchanged | usage-groups T11 |
+| T12 | lifecycle | second login not drawn or expired | no group, no button, no detail | usage-groups T10, register T14 |
+| T13 | layout | hover spot of the second login | between the first and Gemini | usage-groups T13 |
+| T14 | callers | press, one detail at a time | codex2 opens its own line and closes the other | register T14 |
+| T15 | old cards | a card from before this change (one reading as an object) | accepted as a list of one | ai.test D2 |

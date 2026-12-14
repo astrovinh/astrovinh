@@ -485,7 +485,7 @@ const detailAlt = async (ui: any, start: string) => (await svgAlts(ui)).find(a =
 
 test('G2 G3 pressing the Codex percent opens its line, pressing again closes it, and Gemini with no reading has no button', async ($, on) => {
   const state = readings(on)
-  state.machines = [machineWithAi({ codex: codexReading })]
+  state.machines = [machineWithAi({ codex: [codexReading] })]
   const ui = await $.ui.mount({ plugin: 'usage-bars', surface: 'desktop', component: 'AbovePrompt', props, viewport: { columns: 160, rows: 24 } })
   try {
     const keys = (await ui.findAll({ type: 'Button' })).map(b => String(b.key))
@@ -505,7 +505,7 @@ test('G2 G3 pressing the Codex percent opens its line, pressing again closes it,
 
 test('G5 one detail is open at a time: Week closes Codex and Codex closes Week', async ($, on) => {
   const state = readings(on)
-  state.machines = [machineWithAi({ codex: codexReading, gemini: { percentUsed: 40, at: 0 } })]
+  state.machines = [machineWithAi({ codex: [codexReading], gemini: { percentUsed: 40, at: 0 } })]
   const ui = await $.ui.mount({ plugin: 'usage-bars', surface: 'desktop', component: 'AbovePrompt', props, viewport: { columns: 160, rows: 24 } })
   try {
     await ui.press({ key: 'usage-codex' })
@@ -540,13 +540,13 @@ test('M7 Claude week with no reading still has its button, so its detail stays r
 
 test('M15 B1 a detail left open hides itself when its group is dropped for width, or its window has renewed', async ($, on) => {
   const state = readings(on)
-  state.machines = [machineWithAi({ codex: codexReading })]
+  state.machines = [machineWithAi({ codex: [codexReading] })]
   state.aiOpen = 'codex'
   const narrow = await $.ui.mount({ plugin: 'usage-bars', surface: 'desktop', component: 'AbovePrompt', props, viewport: { columns: 22, rows: 24 } })
   try {
     expect(await detailAlt(narrow, 'Codex resets in')).toBe(undefined)
   } finally { await narrow.unmount() }
-  state.machines = [machineWithAi({ codex: { ...codexReading, resetsAt: '1969-12-31T00:00:00.000Z' } })]
+  state.machines = [machineWithAi({ codex: [{ ...codexReading, resetsAt: '1969-12-31T00:00:00.000Z' }] })]
   const wide = await $.ui.mount({ plugin: 'usage-bars', surface: 'desktop', component: 'AbovePrompt', props, viewport: { columns: 160, rows: 24 } })
   try {
     expect(await detailAlt(wide, 'Codex')).toBe(undefined)
@@ -562,5 +562,25 @@ test('J2 before any reading arrives the Codex and Gemini groups are drawn dashed
     expect(alt).toContain('Codex no reading yet, Gemini no reading yet')
     const keys = (await ui.findAll({ type: 'Button' })).map(b => String(b.key))
     expect(keys.filter(k => k === 'usage-codex' || k === 'usage-gemini')).toEqual([])
+  } finally { await ui.unmount() }
+})
+
+test('T14 two live Codex logins from two machines give two groups; each opens its own line and only one is open at a time', async ($, on) => {
+  const state = readings(on)
+  const other = { percentUsed: 45, resetsAt: '2026-12-25T00:00:00.000Z', at: 0, who: 'astro' }
+  state.machines = [machineWithAi({ codex: [{ ...codexReading, who: 'uni' }] }), { ...machineWithAi({ codex: [other] }), name: '21' }]
+  const ui = await $.ui.mount({ plugin: 'usage-bars', surface: 'desktop', component: 'AbovePrompt', props, viewport: { columns: 200, rows: 24 } })
+  try {
+    const keys = (await ui.findAll({ type: 'Button' })).map(b => String(b.key))
+    expect(keys).toEqual(expect.arrayContaining(['usage-codex', 'usage-codex2']))
+    await ui.press({ key: 'usage-codex2' })
+    expect(state.aiOpen).toBe('codex2')
+    await ui.redraw()
+    expect(await detailAlt(ui, 'Codex (login 2')).toContain('uni')
+    await ui.press({ key: 'usage-codex' })
+    expect(state.aiOpen).toBe('codex')
+    await ui.redraw()
+    expect(await detailAlt(ui, 'Codex (login 2')).toBe(undefined)
+    expect(await detailAlt(ui, 'Codex (login 1')).toContain('astro')
   } finally { await ui.unmount() }
 })

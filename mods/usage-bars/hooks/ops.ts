@@ -150,15 +150,16 @@ export function track(prev: Tracker, machine: string, seen: Seen[], now: number)
 
 /**
  * Lane launchers leave one small `key=value` file per job in `$HOME/.claude/lane-jobs/` (see docs/case-map-job-records.md).
+ * Every user's folder under /home is read too (the PC's lanes run as another user than the one ssh logs in as); a folder that cannot be read is skipped.
  * This prints one `job|state|kind|pid|start|name|secondsSinceOutput` line per file, newest first, at most 40 files.
  * Files are read as data only: nothing in one is ever run, a name keeps only letters, digits, space . _ -, and a log is looked at only when it is an absolute path to a regular file.
  * The seconds are worked out on the machine itself, so a clock that is off cannot matter.
  */
 export const JOBS_SH =
-  'd="$HOME/.claude/lane-jobs"; if [ -d "$d" ]; then n=$(date +%s); echo "jobnow|$n"; ls -t "$d" 2>/dev/null | head -n 40 | while IFS= read -r b; do case "$b" in *.job) ;; *) continue ;; esac; f="$d/$b"; [ -f "$f" ] && [ -r "$f" ] || continue; ' +
+  'ds=$( { echo "$HOME/.claude/lane-jobs"; find /home -maxdepth 1 -mindepth 1 2>/dev/null | sed \'s|$|/.claude/lane-jobs|\'; } | awk \'!s[$0]++\' | while IFS= read -r d; do [ -d "$d" ] && echo "$d"; done ); if [ -n "$ds" ]; then n=$(date +%s); echo "jobnow|$n"; printf \'%s\\n\' "$ds" | while IFS= read -r d; do ls -t "$d" 2>/dev/null | head -n 40 | while IFS= read -r b; do case "$b" in *.job) ;; *) continue ;; esac; f="$d/$b"; [ -f "$f" ] && [ -r "$f" ] || continue; ' +
   'line=$(head -c 4096 "$f" 2>/dev/null | head -n 20 | awk -F= \'function clean(v){gsub(/[^A-Za-z0-9 ._-]/,"",v);return substr(v,1,24)} function num(v){return (v ~ /^[0-9]+$/ && length(v)<=12)?v:""} {k=$1;v=substr($0,length($1)+2)} k=="name"{nm=clean(v)} k=="state"{st=v} k=="kind"{kd=v} k=="pid"{pd=num(v)} k=="start"{sr=num(v)} k=="log"{lg=v} END{if(lg !~ /^\\//||lg ~ /[|]/)lg="";print st "|" kd "|" pd "|" sr "|" nm "|" lg}\'); ' +
   'lg=$(printf \'%s\' "$line" | awk -F\'|\' \'{print $6}\'); m=; if [ -n "$lg" ] && [ -f "$lg" ]; then m=$(stat -c %Y "$lg" 2>/dev/null || stat -f %m "$lg" 2>/dev/null); fi; case "$m" in \'\'|*[!0-9]*) m= ;; esac; q=; if [ -n "$m" ]; then q=$((n-m)); [ "$q" -lt 0 ] && q=0; fi; ' +
-  'printf \'job|%s|%s\\n\' "$(printf \'%s\' "$line" | cut -d\'|\' -f1-5)" "$q"; done; fi'
+  'printf \'job|%s|%s\\n\' "$(printf \'%s\' "$line" | cut -d\'|\' -f1-5)" "$q"; done; done; fi'
 
 export type JobRecord = { state: 'running' | 'waiting'; kind: JobKind; pid: number | null; start: number | null; name: string; noOutS: number | null }
 
@@ -308,7 +309,7 @@ export function stuckText(j: Job): string | null {
   return j.quietS >= STUCK_S ? `no CPU ${span(j.quietS)}` : null
 }
 
-export const JOB_NAME: Record<JobKind, string> = { gate: 'gate', lane: 'Codex lane', build: 'build', test: 'tests' }
+export const JOB_NAME: Record<JobKind, string> = { gate: 'tests', lane: 'Codex lane', build: 'build', test: 'tests' }
 
 /** Folds each machine's own entries back into the shared tracker; the others' entries stay as they were. */
 export function mergeTracker(base: Tracker, parts: { name: string; tracker: Tracker }[]): Tracker {
