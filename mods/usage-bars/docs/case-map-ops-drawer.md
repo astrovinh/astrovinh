@@ -73,7 +73,7 @@ Cards carry: `jobs[]` (kind, name, ageMs, quietMs|null, quietBy: output|cpu, sou
 | 38 | housekeeping | sims booted while a test runs | no alert | sim-in-use |
 | 39 | housekeeping | orphans | amber line | sim-orphans |
 | 40 | width | 287, 400, 520, and narrower than 240 | no overlap, no text past the edge, legend wraps | width-sweep |
-| 41 | width | five machines, all busy, all alerts on | still fits; height grows, never clips | max-content |
+| 41 | width | five machines, all busy, all alerts on | still fits; the picture grows taller than the band's window (about 12 rows on desktop, so 26 rows of content for five machines) and the engine scrolls the window with the wheel. The mod must hook `ui.scroll` and pass the move on: with no hook the window snapped back to the top and All could not be scrolled (found 13 Dec 2026, probe log showed each move rendered then reset to offset 0; fixed by the pass-through hook, checked on Astro's screen, not unit-testable because the harness feeds an invalid offset) | max-content |
 | 42 | access | nothing is removed or signalled | no kill/rm/write outside .cache and own outbox | read-only |
 | 43 | privacy | cards travel as numbers | job names/log paths are sent (names only, no paths); paths stay local | card-no-paths |
 | 44 | text | all strings | plain words, no em dashes, ASCII | copy-ascii |

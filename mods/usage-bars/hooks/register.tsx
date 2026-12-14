@@ -267,6 +267,10 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // The band's window over a tall All view is moved by the engine's wheel. With no hook here the window snapped back to the top
+  // on the desktop (the All view could not be scrolled down); answering the move and passing it on keeps it where the wheel put it.
+  on('ui.scroll', { component: 'AbovePrompt' }, (_$, e, next) => next(e))
+
   on('session.measure', async ($, e, next) => {
     await refresh($).catch(() => {})
     return next(e)
