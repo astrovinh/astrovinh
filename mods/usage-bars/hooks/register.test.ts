@@ -163,12 +163,12 @@ test('an unmeasured terminal keeps the full band', async ($, on) => {
   }
 })
 
-test('a tight session keeps W and the machine rings and hides C M D', async ($, on) => {
+test('a tight session keeps Claude week and the machine rings and hides C M D', async ($, on) => {
   const state = readings(on)
   state.machines = [{ name: '26', cpu: 10, memory: 20, disk: 30, at: 0 }, { name: 'PC', cpu: 50, memory: 10, disk: 5, at: 0 }]
   const ui = await $.ui.mount({ plugin: 'usage-bars', surface: 'desktop', component: 'AbovePrompt', props, viewport: { columns: 45, rows: 24 } })
   try {
-    expect((await ui.findAll({ type: 'Button' })).map(b => b.text.trim())).toEqual(['W', 'All'])
+    expect((await ui.findAll({ type: 'Button' })).map(b => b.text.trim())).toEqual(['100%', 'All'])
     const sources = (await ui.findAll({ type: 'Svg' })).map(s => String(s.props.source)).join('')
     expect(sources).toContain('>PC</text>')
     expect(sources).not.toContain('>M</text>')
@@ -208,7 +208,7 @@ test('desktop pills open, switch, toggle and close the plain drawer through the 
   try {
     expect((await ui.findAll({ type: 'Button' })).map(b => b.key)).toEqual(['usage-week', 'usage-cpu', 'usage-mem', 'usage-disk'])
     // Every press area shows text: whitespace-only buttons never answered a press on the desktop.
-    expect((await ui.findAll({ type: 'Button' })).map(b => b.text.trim())).toEqual(['W', '18%', '71%', '83%'])
+    expect((await ui.findAll({ type: 'Button' })).map(b => b.text.trim())).toEqual(['100%', '18%', '71%', '83%'])
     await ui.press({ key: 'usage-mem' })
     expect(state.panel).toBe('mem')
     await ui.redraw() // The mocked state store does not send the host's subscription notification.
@@ -242,7 +242,7 @@ test('desktop All opens the machines drawer, and a pill closes it again', async 
   state.machinesOpen = false
   const ui = await $.ui.mount({ plugin: 'usage-bars', surface: 'desktop', component: 'AbovePrompt', props, viewport: { columns: 160, rows: 24 } })
   try {
-    expect((await ui.findAll({ type: 'Button' })).map(b => b.text.trim())).toEqual(['W', 'All', '18%', '71%', '83%'])
+    expect((await ui.findAll({ type: 'Button' })).map(b => b.text.trim())).toEqual(['100%', 'All', '18%', '71%', '83%'])
     // 21 last reported 91 s ago, past the 90 s limit, so it draws as off.
     expect((await svgAlts(ui))[0]).toContain('26 71%, PC 91%, 21 off, M2 off')
     await ui.press({ key: 'usage-machines' })
@@ -474,5 +474,93 @@ test('U1 opening Disk scans usage once, then reuses the report for 15 minutes; n
     await ui.press({ key: 'usage-disk' }); await ui.redraw()
     expect(h.calls.filter(a => a[0] === 'du' && a.includes('-d')).length).toBe(first)
     expect(actions(h.calls)).toHaveLength(0)
+  } finally { await ui.unmount() }
+})
+
+// Codex and Gemini groups: the freshest reading across the machines shows, each percent is its own button, one detail is open at a time.
+const DOT_ = String.fromCharCode(0xb7)
+const machineWithAi = (ai: Record<string, unknown>, at = 0) => ({ name: 'PC', cpu: 10, memory: 20, disk: 30, at, ai })
+const codexReading = { percentUsed: 16, resetsAt: '2026-12-19T00:00:00.000Z', credits: 0, at: 0 }
+const detailAlt = async (ui: any, start: string) => (await svgAlts(ui)).find(a => a.startsWith(start))
+
+test('G2 G3 pressing the Codex percent opens its line, pressing again closes it, and Gemini with no reading has no button', async ($, on) => {
+  const state = readings(on)
+  state.machines = [machineWithAi({ codex: codexReading })]
+  const ui = await $.ui.mount({ plugin: 'usage-bars', surface: 'desktop', component: 'AbovePrompt', props, viewport: { columns: 160, rows: 24 } })
+  try {
+    const keys = (await ui.findAll({ type: 'Button' })).map(b => String(b.key))
+    expect(keys).toContain('usage-codex')
+    expect(keys).not.toContain('usage-gemini')
+    expect(await detailAlt(ui, 'Codex')).toBe(undefined)
+    await ui.press({ key: 'usage-codex' })
+    expect(state.aiOpen).toBe('codex')
+    await ui.redraw()
+    expect(await detailAlt(ui, 'Codex resets in')).toContain(`0 credits left ${DOT_} read just now on PC`)
+    await ui.press({ key: 'usage-codex' })
+    expect(state.aiOpen).toBe(null)
+    await ui.redraw()
+    expect(await detailAlt(ui, 'Codex resets in')).toBe(undefined)
+  } finally { await ui.unmount() }
+})
+
+test('G5 one detail is open at a time: Week closes Codex and Codex closes Week', async ($, on) => {
+  const state = readings(on)
+  state.machines = [machineWithAi({ codex: codexReading, gemini: { percentUsed: 40, at: 0 } })]
+  const ui = await $.ui.mount({ plugin: 'usage-bars', surface: 'desktop', component: 'AbovePrompt', props, viewport: { columns: 160, rows: 24 } })
+  try {
+    await ui.press({ key: 'usage-codex' })
+    await ui.redraw()
+    await ui.press({ key: 'usage-week' })
+    expect(state.weekOpen).toBe(true)
+    expect(state.aiOpen).toBe(null)
+    await ui.redraw()
+    expect(await detailAlt(ui, 'Today')).toBeTruthy()
+    expect(await detailAlt(ui, 'Codex resets in')).toBe(undefined)
+    await ui.press({ key: 'usage-gemini' })
+    expect(state.weekOpen).toBe(false)
+    expect(state.aiOpen).toBe('gemini')
+    await ui.redraw()
+    expect(await detailAlt(ui, 'Gemini')).toBeTruthy()
+    expect(await detailAlt(ui, 'Today')).toBe(undefined)
+  } finally { await ui.unmount() }
+})
+
+test('M7 Claude week with no reading still has its button, so its detail stays reachable', async ($, on) => {
+  const state = readings(on)
+  state.limits = []
+  const ui = await $.ui.mount({ plugin: 'usage-bars', surface: 'desktop', component: 'AbovePrompt', props, viewport: { columns: 160, rows: 24 } })
+  try {
+    const week = (await ui.findAll({ type: 'Button' })).find(b => b.key === 'usage-week')!
+    expect(week.text.trim()).toBe(String.fromCharCode(0x2013))
+    await ui.press({ key: 'usage-week' })
+    await ui.redraw()
+    expect(await detailAlt(ui, 'Today')).toBeTruthy()
+  } finally { await ui.unmount() }
+})
+
+test('M15 B1 a detail left open hides itself when its group is dropped for width, or its window has renewed', async ($, on) => {
+  const state = readings(on)
+  state.machines = [machineWithAi({ codex: codexReading })]
+  state.aiOpen = 'codex'
+  const narrow = await $.ui.mount({ plugin: 'usage-bars', surface: 'desktop', component: 'AbovePrompt', props, viewport: { columns: 22, rows: 24 } })
+  try {
+    expect(await detailAlt(narrow, 'Codex resets in')).toBe(undefined)
+  } finally { await narrow.unmount() }
+  state.machines = [machineWithAi({ codex: { ...codexReading, resetsAt: '1969-12-31T00:00:00.000Z' } })]
+  const wide = await $.ui.mount({ plugin: 'usage-bars', surface: 'desktop', component: 'AbovePrompt', props, viewport: { columns: 160, rows: 24 } })
+  try {
+    expect(await detailAlt(wide, 'Codex')).toBe(undefined)
+    expect((await wide.findAll({ type: 'Button' })).some(b => b.key === 'usage-codex')).toBe(false)
+  } finally { await wide.unmount() }
+})
+
+test('J2 before any reading arrives the Codex and Gemini groups are drawn dashed, not missing', async ($, on) => {
+  readings(on)
+  const ui = await $.ui.mount({ plugin: 'usage-bars', surface: 'desktop', component: 'AbovePrompt', props, viewport: { columns: 160, rows: 24 } })
+  try {
+    const alt = (await svgAlts(ui))[0]!
+    expect(alt).toContain('Codex no reading yet, Gemini no reading yet')
+    const keys = (await ui.findAll({ type: 'Button' })).map(b => String(b.key))
+    expect(keys.filter(k => k === 'usage-codex' || k === 'usage-gemini')).toEqual([])
   } finally { await ui.unmount() }
 })

@@ -2,8 +2,9 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { Limit, Segment, Spend, System } from '../types'
-import { bandInset, bandParts, bandSvg, contextCells, detailSvg, drawer, limitCells, machinesSvg, terminalLayout, usd, weekHover } from './bars'
-import type { Cell, Panel } from './bars'
+import { bandInset, bandParts, bandSvg, contextCells, detailSvg, drawer, groupHover, limitCells, machinesSvg, terminalLayout, usd, weekHover } from './bars'
+import type { Cell, Panel, UsagePanel } from './bars'
+import { AI_SH, freshestAi, parseAi } from './ai'
 import { parseLedger, record, totals } from './ledger'
 import type { Ledger } from './ledger'
 import { parseCpu, parseDisk, parseDrives, parseMemory } from './system'
@@ -17,7 +18,7 @@ import { buildOps, DEFAULT_CAP, DEFAULT_WATCH, mergeTracker, parseSlots, parseSw
 import type { Ops, Tracker } from './ops'
 import type { Card, MachinesConfig } from './machines'
 import type { Top } from './load'
-import type { Drive, MachineRow, Usage } from '../types'
+import type { AiUsage, Drive, MachineRow, Usage } from '../types'
 
 const segments = atom({ plugin: 'usage-bars', key: 'segments' } as const, [] as Segment[])
 const window_ = atom({ plugin: 'usage-bars', key: 'window' } as const, 0)
@@ -27,6 +28,7 @@ const spend = atom({ plugin: 'usage-bars', key: 'spend' } as const, null as Spen
 const system = atom({ plugin: 'usage-bars', key: 'system' } as const, null as System | null)
 const openPanel = atom({ plugin: 'usage-bars', key: 'panel' } as const, null as Panel | null)
 const weekOpen = atom({ plugin: 'usage-bars', key: 'weekOpen' } as const, false)
+const aiOpen = atom({ plugin: 'usage-bars', key: 'aiOpen' } as const, null as 'codex' | 'gemini' | null)
 const machines = atom({ plugin: 'usage-bars', key: 'machines' } as const, [] as MachineRow[])
 const machinesOpen = atom({ plugin: 'usage-bars', key: 'machinesOpen' } as const, false)
 
@@ -45,6 +47,19 @@ async function run($: any, argv: string[]): Promise<string> {
 let cores = 0
 let memoryBytes = 0
 let polling = false
+// Codex and Gemini limits are read once a minute and kept; a failed read keeps the last good one.
+const AI_MS = 60_000
+let aiAt = 0
+let aiLast: AiUsage = {}
+async function readAi($: any): Promise<AiUsage> {
+  const now = await $.clock.now()
+  if (now - aiAt >= AI_MS) {
+    aiAt = now
+    const out = await run($, ['sh', '-c', AI_SH])
+    if (out) aiLast = parseAi(out, now)
+  }
+  return aiLast
+}
 
 // How long each job has done nothing is kept between readings, in a file every session on this Mac shares.
 const OPS_FILE = '.cache/ops-state.json'
@@ -104,7 +119,7 @@ async function pollSystem($: any) {
     }
     await update($, system, () => s)
     const ops = await localOps($, opsPs, slotsOut, swap, jobsOut)
-    await shareLoad($, s, ops)
+    await shareLoad($, s, ops, await readAi($))
   } finally {
     polling = false
   }
@@ -118,16 +133,16 @@ const asked = new Map<string, Card>()
 let asking = false
 
 /** Posts this machine's card, then gathers every machine's latest one into the All row. */
-async function shareLoad($: any, s: { cpu: number | null; memory: number | null; disk: { percent: number; freeGb: number } | null; top?: Top | null; drives?: Drive[] }, ops?: Ops) {
+async function shareLoad($: any, s: { cpu: number | null; memory: number | null; disk: { percent: number; freeGb: number } | null; top?: Top | null; drives?: Drive[] }, ops?: Ops, ai?: AiUsage) {
   config = parseConfig(await $.fs.read(`${$.plugin.root}/${CONFIG}`).catch(() => undefined))
   const cfg = config
   if (!cfg) return update($, machines, () => [])
-  const mine: Card = { name: cfg.name, at: await $.clock.now(), cpu: s.cpu, memory: s.memory, disk: s.disk, ...(s.top ? { top: s.top } : {}), ...(s.drives?.length ? { drives: s.drives } : {}), ...(ops ? { ops } : {}) }
+  const mine: Card = { name: cfg.name, at: await $.clock.now(), cpu: s.cpu, memory: s.memory, disk: s.disk, ...(s.top ? { top: s.top } : {}), ...(s.drives?.length ? { drives: s.drives } : {}), ...(ops ? { ops } : {}), ...(ai && (ai.codex || ai.gemini) ? { ai } : {}) }
   if (cfg.outbox) await $.fs.write(`${cfg.outbox}/${CARD_DIR}/${cfg.name}.json`, JSON.stringify(mine)).catch(() => {})
   const posted = cfg.inbox ? await readCards({ list: p => $.fs.list(p), read: p => $.fs.read(p) }, cfg.inbox) : []
   const cards = [mine, ...posted.filter(c => c.name !== cfg.name), ...asked.values()]
   await update($, machines, () => roster(cfg, cards).map(r => ({
-    name: r.name, cpu: r.card?.cpu ?? null, memory: r.card?.memory ?? null, disk: r.card?.disk?.percent ?? null, diskFreeGb: r.card?.disk?.freeGb ?? null, top: r.card?.top ?? null, drives: r.card?.drives ?? [], ...(r.card?.ops ? { ops: r.card.ops } : {}), at: r.card?.at ?? null
+    name: r.name, cpu: r.card?.cpu ?? null, memory: r.card?.memory ?? null, disk: r.card?.disk?.percent ?? null, diskFreeGb: r.card?.disk?.freeGb ?? null, top: r.card?.top ?? null, drives: r.card?.drives ?? [], ...(r.card?.ops ? { ops: r.card.ops } : {}), ...(r.card?.ai ? { ai: r.card.ai } : {}), at: r.card?.at ?? null
   })))
 }
 
@@ -272,8 +287,8 @@ export const register: Register = on => {
 
     if (e.surface === 'desktop') {
       const { Box, Svg, Button, Text } = $.ui.resolve(e)
-      const input = { day, week, segments: segs, contextPercent: pct, spend: spent, system: sys, now }
       const rows = await read($, machines)
+      const input = { day, week, segments: segs, contextPercent: pct, spend: spent, system: sys, now, ai: freshestAi(rows) }
       const rings = rows.map(r => {
         const load = [r.cpu, r.memory].filter((n): n is number => n !== null)
         return { name: r.name, load: load.length ? Math.max(...load) : null, off: r.at === null || now - r.at > STALE_MS }
@@ -284,10 +299,19 @@ export const register: Register = on => {
       const hover = weekHover(band.layout)
       const detail = detailSvg(input, scale, band.width)
       const weekShown = await read($, weekOpen)
+      const aiShown = await read($, aiOpen)
+      const aiDetail = aiShown && groupHover(band.layout, aiShown) && band.usage.find(u => u.panel === aiShown)?.percent !== null ? detailSvg(input, scale, band.width, aiShown) : null
       const opened = drawer(await read($, openPanel), sys, scale, band.width)
       const allShown = await read($, machinesOpen)
-      const press = async (panel: Panel | 'week' | 'machines') => {
-        if (panel === 'week') return update($, weekOpen, open => !open)
+      const press = async (panel: Panel | UsagePanel | 'machines') => {
+        if (panel === 'week') {
+          await update($, aiOpen, () => null)
+          return update($, weekOpen, open => !open)
+        }
+        if (panel === 'codex' || panel === 'gemini') {
+          await update($, weekOpen, () => false)
+          return update($, aiOpen, cur => (cur === panel ? null : panel))
+        }
         if (panel === 'machines') {
           if (!allShown && await read($, openPanel)) await closeDrawer($)
           return update($, machinesOpen, open => !open)
@@ -315,6 +339,11 @@ export const register: Register = on => {
           {!weekShown || !hover ? null : (
             <Box key="usage-week-detail">
               <Svg source={detail.source} alt={detail.alt} width={detail.width} height={detail.height} />
+            </Box>
+          )}
+          {!aiDetail ? null : (
+            <Box key="usage-ai-detail">
+              <Svg source={aiDetail.source} alt={aiDetail.alt} width={aiDetail.width} height={aiDetail.height} />
             </Box>
           )}
           {!allShown || !band.layout.machines ? null : (() => {

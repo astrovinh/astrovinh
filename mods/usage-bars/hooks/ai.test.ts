@@ -1,0 +1,184 @@
+import { test, expect } from 'claude-code/testing'
+import { AI_SH, cleanAi, freshestAi, liveAi, parseAi } from './ai'
+import { REMOTE, parseCard, parseRemote } from './machines'
+
+const NOW = Date.parse('2026-12-13T10:05:00Z')
+const win = (used: unknown, minutes: unknown, resets: unknown) => `{"used_percent":${JSON.stringify(used)},"window_minutes":${JSON.stringify(minutes)},"resets_at":${JSON.stringify(resets)}}`
+const RESET = 1797652857
+const limits = (primary: string, secondary = 'null', credits = '{"has_credits":false,"unlimited":false,"balance":"0"}') => `"rate_limits":{"limit_id":"codex","limit_name":null,"primary":${primary},"secondary":${secondary},"credits":${credits},"plan_type":"promax"}}}`
+const codex = (body: string, stamp = '2026-12-13T10:04:00.000Z') => `codex|${stamp}|${body}`
+
+test('A1 the longest window is the one shown, whichever slot it is in', () => {
+  const r = parseAi(codex(limits(win(40, 300, RESET), win(12, 10080, RESET))), NOW).codex!
+  expect(r.percentUsed).toBe(12)
+  const flipped = parseAi(codex(limits(win(12, 10080, RESET), win(40, 300, RESET))), NOW).codex!
+  expect(flipped.percentUsed).toBe(12)
+})
+
+test('A2 one weekly window is enough; its reset becomes an ISO time and its reading time is kept', () => {
+  const r = parseAi(codex(limits(win(16, 10080, RESET))), NOW).codex!
+  expect(r).toEqual({ percentUsed: 16, resetsAt: new Date(RESET * 1000).toISOString(), credits: 0, at: Date.parse('2026-12-13T10:04:00.000Z') })
+})
+
+test('A3 a percent is held between 0 and 100, and one that is not a number is no reading', () => {
+  expect(parseAi(codex(limits(win(150, 10080, RESET))), NOW).codex!.percentUsed).toBe(100)
+  expect(parseAi(codex(limits(win(-5, 10080, RESET))), NOW).codex!.percentUsed).toBe(0)
+  expect(parseAi(codex(limits(win('abc', 10080, RESET))), NOW).codex).toBe(undefined)
+  expect(parseAi(codex(limits('null')), NOW).codex).toBe(undefined)
+})
+
+test('A4 null or missing limits, empty and short lines are no reading and never throw', () => {
+  for (const out of ['', undefined, 'codex|2026-12-13T10:04:00.000Z|"rate_limits":null', 'codex||x', 'codex', '|', '||', 'codex|x|y', 'gemini|abc|{}', '\u0000\u0001']) {
+    expect(() => parseAi(out as string, NOW)).not.toThrow()
+    expect(parseAi(out as string, NOW)).toEqual({})
+  }
+})
+
+test('A5 credits: a number is kept, text or missing is left out, unlimited is not shown as 0', () => {
+  const at = (credits: string) => parseAi(codex(limits(win(1, 10080, RESET), 'null', credits)), NOW).codex!.credits
+  expect(at('{"balance":"0"}')).toBe(0)
+  expect(at('{"balance":"12.5"}')).toBe(12.5)
+  expect(at('{"balance":"abc"}')).toBe(undefined)
+  expect(at('{"has_credits":false}')).toBe(undefined)
+  expect(at('null')).toBe(undefined)
+  expect(at('{"unlimited":true,"balance":"0"}')).toBe(undefined)
+  expect(at('{"balance":"-3"}')).toBe(undefined)
+  expect(at('{"balance":"1e12"}')).toBe(undefined)
+})
+
+test('A6 a reset time that is absurd is left out; an older relative reset counts from the reading', () => {
+  const at = (resets: unknown) => parseAi(codex(limits(win(1, 10080, resets))), NOW).codex!.resetsAt
+  for (const bad of [0, -1, 1e15, 'soon', null]) expect(at(bad)).toBe(undefined)
+  const relative = parseAi(codex(limits('{"used_percent":3,"window_minutes":10080,"resets_in_seconds":3600}')), NOW).codex!
+  expect(relative.resetsAt).toBe(new Date(Date.parse('2026-12-13T10:04:00.000Z') + 3_600_000).toISOString())
+})
+
+test('A7 hostile text never throws and never grows: unbalanced braces, braces in strings, quotes, newlines, very long junk', () => {
+  const junk = ['{{{{{', '}}}}}', '"x":"}"', '{"a":"\\"}', 'a'.repeat(100_000), '{"primary":' + '['.repeat(5000), '\n\n\n', '{"used_percent":"}","primary":{"used_percent":5}}']
+  for (const j of junk) {
+    const out = parseAi(`codex|2026-12-13T10:04:00.000Z|${j}`, NOW)
+    expect(JSON.stringify(out).length).toBeLessThan(400)
+  }
+  // A closing brace inside a string value does not end the object early.
+  const tricky = '"rate_limits":{"limit_id":"codex","note":"} {","primary":{"used_percent":21,"window_minutes":10080,"resets_at":1797652857}}}'
+  expect(parseAi(codex(tricky), NOW).codex!.percentUsed).toBe(21)
+})
+
+test('A8 and A9 the Gemini file gives a reading; empty, text, a string or an absurd percent do not', () => {
+  const g = (body: string, stamp = String(NOW / 1000 - 60)) => parseAi(`gemini|${stamp}|${body}`, NOW).gemini
+  expect(g('{"percentUsed":22,"resetsAt":"2026-12-18T00:00:00Z"}')).toEqual({ percentUsed: 22, resetsAt: '2026-12-18T00:00:00.000Z', at: NOW - 60_000 })
+  expect(g('{"percentUsed":22}')).toEqual({ percentUsed: 22, at: NOW - 60_000 })
+  expect(g('{"percentUsed":400}')!.percentUsed).toBe(100)
+  for (const bad of ['', 'not json', '{"percentUsed":"22"}', '{"percentUsed":null}', '[]', 'null', '{"percentUsed":22,"resetsAt":"soon"}'.replace('22', 'x')]) expect(g(bad)).toBe(undefined)
+  expect(g('{"percentUsed":22,"resetsAt":"soon"}')!.resetsAt).toBe(undefined)
+  expect(g('{"percentUsed":22}', '0')).toBe(undefined)
+})
+
+test('A10 and A11 the first valid line of each tool wins; extra keys are ignored', () => {
+  const out = [codex(limits(win(10, 10080, RESET))), codex(limits(win(99, 10080, RESET))), 'gemini|1797211558|{"percentUsed":5}', 'gemini|1797211559|{"percentUsed":9}'].join('\n')
+  const ai = parseAi(out, NOW)
+  expect(ai.codex!.percentUsed).toBe(10)
+  expect(ai.gemini!.percentUsed).toBe(5)
+  const extra = limits('{"used_percent":8,"window_minutes":10080,"resets_at":1797652857,"future_key":{"a":[1,2]}}').replace('"plan_type"', '"individual_limit":null,"plan_type"')
+  expect(parseAi(codex(extra), NOW).codex!.percentUsed).toBe(8)
+})
+
+test('B1 a reading whose window has renewed counts as no reading; one still running stays', () => {
+  const old = parseAi(codex(limits(win(32, 10080, 1796888263))), NOW).codex
+  expect(old).toBeTruthy()
+  expect(liveAi(old, NOW)).toBe(undefined)
+  expect(liveAi(parseAi(codex(limits(win(32, 10080, RESET))), NOW).codex, NOW)).toBeTruthy()
+  // The very moment the window renews it is already over; a second before it is not.
+  expect(liveAi({ percentUsed: 5, at: NOW, resetsAt: new Date(NOW).toISOString() }, NOW)).toBe(undefined)
+  expect(liveAi({ percentUsed: 5, at: NOW, resetsAt: new Date(NOW + 1000).toISOString() }, NOW)).toBeTruthy()
+  expect(liveAi(undefined, NOW)).toBe(undefined)
+  expect(liveAi({ percentUsed: 5, at: NOW }, NOW)).toBeTruthy()
+})
+
+test('B3 a reading time ahead of the clock is pulled back to now', () => {
+  expect(parseAi(codex(limits(win(1, 10080, RESET)), '2026-12-13T11:30:00.000Z'), NOW).codex!.at).toBe(NOW)
+  expect(parseAi(codex(limits(win(1, 10080, RESET)), '2026-12-13T10:07:00.000Z'), NOW).codex!.at).toBe(Date.parse('2026-12-13T10:07:00.000Z'))
+  expect(parseAi(`gemini|${NOW / 1000 + 7200}|{"percentUsed":1}`, NOW).gemini!.at).toBe(NOW)
+})
+
+const rd = (percentUsed: number, at: number) => ({ percentUsed, at })
+
+test('B4 the freshest reading wins, ties go to the earlier row, a reading is never newer than its card, and the machine is named', () => {
+  const rows = [
+    { name: '26', at: NOW, ai: { codex: rd(10, NOW - 600_000) } },
+    { name: 'PC', at: NOW, ai: { codex: rd(17, NOW - 60_000), gemini: rd(4, NOW - 5000) } },
+    { name: 'M4', at: NOW, ai: { codex: rd(17, NOW - 60_000) } }
+  ]
+  const f = freshestAi(rows)
+  expect(f.codex).toMatchObject({ percentUsed: 17, from: 'PC' })
+  expect(f.gemini).toMatchObject({ percentUsed: 4, from: 'PC' })
+  // A machine with a fast clock cannot claim a reading from the future: it counts as no newer than its own card.
+  const skew = freshestAi([
+    { name: 'A', at: NOW - 1000, ai: { codex: rd(1, NOW + 9e8) } },
+    { name: 'B', at: NOW, ai: { codex: rd(2, NOW - 500) } }
+  ])
+  expect(skew.codex).toMatchObject({ percentUsed: 2, from: 'B' })
+  expect(
+    freshestAi([
+      { name: 'A', at: null },
+      { name: 'B', at: NOW }
+    ])
+  ).toEqual({})
+  expect(freshestAi([{ name: 'a-very-long-machine-name', at: NOW, ai: { codex: rd(1, NOW) } }]).codex!.from!.length).toBeLessThanOrEqual(12)
+})
+
+test('D2 and D3 a card with hostile or missing readings is cleaned; an older card has none', () => {
+  expect(cleanAi(undefined)).toBe(undefined)
+  expect(cleanAi('x')).toBe(undefined)
+  expect(cleanAi({ codex: { percentUsed: '5', at: NOW } })).toBe(undefined)
+  expect(cleanAi({ codex: { percentUsed: 5, at: 5 } })).toBe(undefined)
+  expect(cleanAi({ codex: { percentUsed: 5, at: 1e18 } })).toBe(undefined)
+  expect(cleanAi({ codex: { percentUsed: [] }, gemini: null })).toBe(undefined)
+  const ok = cleanAi({ codex: { percentUsed: 250, at: NOW, resetsAt: 'x'.repeat(500), credits: -1, evil: '<script>' }, gemini: { percentUsed: 3, at: NOW, resetsAt: '2026-12-18T00:00:00Z', credits: 4 } })!
+  expect(ok.codex).toEqual({ percentUsed: 100, at: NOW })
+  expect(ok.gemini).toEqual({ percentUsed: 3, at: NOW, resetsAt: '2026-12-18T00:00:00.000Z', credits: 4 })
+  expect(JSON.stringify(ok)).not.toContain('script')
+})
+
+test('D2 D4 a card carries readings across machines and an old card still parses', () => {
+  const card = { name: 'PC', at: NOW, cpu: 10, memory: 20, disk: { percent: 5, freeGb: 100 }, ai: { codex: { percentUsed: 17, resetsAt: '2026-12-19T00:00:00.000Z', credits: 0, at: NOW - 1000 } } }
+  const back = parseCard(JSON.stringify(card))!
+  expect(back.ai!.codex).toEqual(card.ai.codex)
+  const old = parseCard(JSON.stringify({ name: 'PC', at: NOW, cpu: 10, memory: 20, disk: null }))!
+  expect(old.ai).toBe(undefined)
+  // What travels is numbers, one ISO time and the machine's name; nothing else survives.
+  expect(Object.keys(back.ai!.codex!).sort()).toEqual(['at', 'credits', 'percentUsed', 'resetsAt'])
+})
+
+test('C1 D1 an ssh answer with or without an @ai section reaches the card or leaves it bare', () => {
+  const base = ['@cores', '8', '@stat', 'cpu 1 1 1 1 1 1 1 1', 'cpu 2 2 2 2 2 2 2 2', '@free', 'Mem: 100 50 50 0 0 0', '@df', 'Filesystem 1K-blocks Used Available Use% Mounted', '/dev/x 100 50 50 50% /']
+  const withAi = parseRemote('PC', [...base, '@ai', codex(limits(win(17, 10080, RESET))), 'gemini|1797211558|{"percentUsed":22}'].join('\n'), NOW)
+  expect(withAi.ai!.codex!.percentUsed).toBe(17)
+  expect(withAi.ai!.gemini!.percentUsed).toBe(22)
+  expect(withAi.cpu).not.toBe(null)
+  expect(parseRemote('PC', base.join('\n'), NOW).ai).toBe(undefined)
+  expect(parseRemote('PC', [...base, '@ai', ''].join('\n'), NOW).ai).toBe(undefined)
+  expect(parseRemote('PC', [...base, '@ai', 'codex|x|garbage'].join('\n'), NOW).ai).toBe(undefined)
+})
+
+test('C3 K2 M1 M2 M3 M11 M13 the reader touches only session files and the Gemini file, never a login file, and cannot fail the round', () => {
+  // Only token_count lines are matched, so prompt text that mentions the key is never printed.
+  expect(AI_SH).toContain(`grep -a '"type":"token_count"'`)
+  expect(AI_SH).toContain('rollout-')
+  // A linked Gemini file (it could point at a credential file) is skipped, and what is read is capped.
+  expect(AI_SH).toContain('[ ! -L "$g" ]')
+  expect(AI_SH).toContain('head -c 400')
+  expect(AI_SH).not.toMatch(/auth|token[^_]|secret|cat |eval|source|\bsudo\b/i)
+  // No bare glob (a zsh login shell stops on one), no GNU-only or BSD-only flags, and the last command is true.
+  // (A star inside a quoted grep pattern is not a glob.)
+  expect(AI_SH.replace(/'[^']*'/g, '')).not.toContain('*')
+  expect(AI_SH).not.toMatch(/grep -P|find [^|]*-printf|date -d|\btac\b/)
+  expect(AI_SH.trimEnd().endsWith('true')).toBe(true)
+  expect(AI_SH).toContain('stat -c %Y')
+  expect(AI_SH).toContain('stat -f %m')
+  expect(/[^ -~]/.test(AI_SH)).toBe(false)
+  // One copy, after the if block, in a section of its own.
+  expect((REMOTE.match(/echo @ai;/g) ?? []).length).toBe(1)
+  expect(REMOTE).toContain(' fi; echo @ai; ')
+  expect(AI_SH).not.toMatch(/(^|\n)@/)
+})

@@ -72,6 +72,24 @@ A machine without the repo (the PC) just needs that one file copied anywhere on 
 
 An amber "has a free slot, N waiting" banner shows when a machine has an open test slot and something waiting for two readings in a row. The mod only reads these files, never runs anything in them, reads at most 40 of them and 20 lines of each, and sends only the name, kind, age and seconds since output, never paths or contents. Details and every case: `docs/case-map-job-records.md`.
 
+## Claude, Codex and Gemini usage
+
+The band shows three groups: Claude's week (starburst), Codex (code box) and Gemini (sparkle). Each has a bar and a percent, coloured the same way (green, amber from 60, red from 85). Press a percent for one line: when it renews, credits if known, how old the reading is and which computer took it. A group with no reading is drawn dashed with a dash.
+
+When the window narrows things drop in this order: cost, C M D, ring size, Gemini, Codex, the rings. Claude's week stays.
+
+**Codex.** Every computer reads its own newest Codex rate-limit line from its Codex session files (`~/.codex/sessions`, and other users' folders under `/home`, which is where the PC's lanes run). Only the weekly limit's numbers are read; prompts, folder names and login files are never read or sent. The card carries the numbers, and the freshest reading across the computers is shown. A reading whose window has already renewed counts as no reading until Codex runs again.
+
+**Gemini (Antigravity).** Antigravity keeps no usage number the mod can read, so the group stays dashed until something writes one small file, `~/.claude/ai-usage/gemini.json`:
+
+```json
+{ "percentUsed": 22, "resetsAt": "2026-12-18T00:00:00Z" }
+```
+
+The mod reads it (a link is ignored) and shows it like Codex, with the file's age.
+
+If two computers use different Codex accounts, the freshest reading wins, so the number can switch between them.
+
 ## Cleanup
 
 Opening a pill only reads sizes and lists. Nothing is removed or quit by rendering, polling or a timer.

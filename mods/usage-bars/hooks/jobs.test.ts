@@ -126,7 +126,7 @@ test('J16 the ssh script reads the folder on both systems with find-free, glob-f
   expect(JOBS_SH).toContain('stat -f %m')
   expect(JOBS_SH).not.toMatch(/\beval\b|\bsource\b|(^|[;&|] *)\. /)
   expect(JOBS_SH).not.toContain('*.job"')
-  expect(REMOTE.length).toBeLessThan(5000)
+  expect(REMOTE.length).toBeLessThan(5400)
   expect(/[^ -~]/.test(REMOTE)).toBe(false)
 })
 

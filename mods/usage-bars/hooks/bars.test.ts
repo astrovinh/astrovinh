@@ -136,13 +136,15 @@ test('band shows a dash when Week has no reading, and draws no Day or Ctx', () =
   expect(source).not.toContain('>Ctx<')
   expect(source).not.toContain('>50%<')
   expect(source).not.toContain('>40%<')
-  expect(alt).toBe('Week no reading')
+  expect(alt).toBe('Claude week no reading yet, Codex no reading yet, Gemini no reading yet')
 })
 
 test('band fills the Week bar in proportion, colored by severity', () => {
   const { source } = bandSvg({ week: { percentUsed: 50 }, segments: [], contextPercent: null, spend: null, system: null, now: 0 })
   expect(source.includes('<rect x="0" width="28" height="4" fill="#9ece6a"/>')).toBe(true)
-  expect(source.includes('>50%<')).toBe(true)
+  // The percent is the native button laid over its spot (as the pills' are), not part of the picture.
+  expect(source.includes('>50%<')).toBe(false)
+  expect(bars.bandParts(bandSvg({ week: { percentUsed: 50 }, segments: [], contextPercent: null, spend: null, system: null, now: 0 }), null).filter(p => p.kind === 'button').map(p => (p as { label: string }).label)).toEqual(['50%', '\u2013', '\u2013'].slice(0, 1))
   expect(bandSvg({ week: { percentUsed: 90 }, segments: [], contextPercent: null, spend: null, system: null, now: 0 }).source).toContain('fill="#f7768e"')
 })
 
@@ -226,7 +228,8 @@ test("band shows the week's spend at the right, and leaves it out when unknown",
 test('band keeps its system alt text and draws the three pill rings itself', () => {
   const system = { cpu: 27, cores: 10, memory: 32, memoryGb: 34, disk: { percent: 77, freeGb: 224 }, battery: null }
   const b = bandSvg({ segments: [], contextPercent: null, spend: null, system, now: 0 })
-  expect(b.source.match(/stroke-dasharray/g)).toHaveLength(3)
+  // Three dashed empty usage groups (Claude, Codex, Gemini) and the three pill rings.
+  expect(b.source.match(/stroke-dasharray/g)).toHaveLength(6)
   expect(b.source.includes('Bat')).toBe(false)
   expect(b.alt.endsWith(', CPU 27%, Memory 32%, Disk 77%')).toBe(true)
   const d = detailSvg({ segments: [], contextPercent: null, spend: null, system, now: 0 })
@@ -258,33 +261,47 @@ test('desktop drawn width fits every pane without shrinking text, and steps asid
     const band = bandSvg(input, columns)
     expect(layout.scale).toBeGreaterThanOrEqual(1.15)
     expect(band.width <= Math.max(0, columns * 7 - 16), `drawn width at ${columns} columns`).toBe(true)
-    // W alone needs about 18 columns; below that the band steps aside for the next hook.
-    expect(band.width > 0).toBe(columns >= 18)
+    // Claude's week alone needs about 17 columns; below that the band steps aside for the next hook.
+    expect(band.width > 0).toBe(columns >= 17)
     expect(band.width).toBe(layout.width)
   }
 })
 
-test('when tight, dollars go first, then C M D, then the rings squeeze small, then go; W stays to the last', () => {
-  expect(typeof desktop.desktopLayout).toBe('function')
-  expect(desktop.desktopLayout(160, true, true, 5)).toMatchObject({ spend: true, system: true, barW: 56, panels: ['week'], machines: 5 })
-  expect(desktop.desktopLayout(82, true, true, 5)).toMatchObject({ spend: true, system: true, machines: 5 })
-  expect(desktop.desktopLayout(81, true, true, 5)).toMatchObject({ spend: false, system: true, machines: 5 })
-  expect(desktop.desktopLayout(72, true, true, 5)).toMatchObject({ spend: false, system: true, machines: 5 })
-  expect(desktop.desktopLayout(71, true, true, 5)).toMatchObject({ spend: false, system: false, machines: 5, panels: ['week'] })
-  expect(desktop.desktopLayout(42, true, true, 5)).toMatchObject({ system: false, machines: 5, panels: ['week'] })
-  expect(desktop.desktopLayout(42, true, true, 5).dims.pad).toBe(12)
+test('when tight, cost goes first, then C M D, then the rings squeeze, then Gemini, Codex and the rings; Claude week stays to the last', () => {
+  const three = ['week', 'codex', 'gemini']
+  const at = (columns: number, machines = 5) => desktop.desktopLayout(columns, true, true, machines)
+  expect(at(160)).toMatchObject({ spend: true, system: true, barW: 56, panels: three, machines: 5 })
+  expect(at(107)).toMatchObject({ spend: true, system: true, panels: three, machines: 5 })
+  expect(at(106)).toMatchObject({ spend: false, system: true, panels: three, machines: 5 })
+  expect(at(97)).toMatchObject({ spend: false, system: true, panels: three, machines: 5 })
+  expect(at(96)).toMatchObject({ spend: false, system: false, panels: three, machines: 5 })
+  expect(at(67)).toMatchObject({ spend: false, system: false, panels: three, machines: 5 })
+  expect(at(67).dims.pad).toBe(12)
   // Narrower, the same row squeezes into the compact size instead of dropping the circles.
-  expect(desktop.desktopLayout(41, true, true, 5)).toMatchObject({ system: false, spend: false, machines: 5, panels: ['week'], dims: { pad: 8, ringR: 6 } })
-  expect(desktop.desktopLayout(32, true, true, 5)).toMatchObject({ system: false, machines: 5, panels: ['week'], dims: { pad: 8, ringR: 6 } })
-  expect(desktop.desktopLayout(31, true, true, 5)).toMatchObject({ system: false, machines: 0, panels: ['week'] })
-  expect(desktop.desktopLayout(18, true, true, 5)).toMatchObject({ system: false, machines: 0, panels: ['week'] })
-  expect(desktop.desktopLayout(17, true, true, 5)).toMatchObject({ panels: [], width: 0 })
+  expect(at(66)).toMatchObject({ system: false, panels: three, machines: 5, dims: { pad: 8, ringR: 6 } })
+  expect(at(54)).toMatchObject({ panels: three, machines: 5, dims: { pad: 8 } })
+  // Then Gemini goes, then Codex, then the rings; Claude's week is the last thing standing.
+  expect(at(53)).toMatchObject({ panels: ['week', 'codex'], machines: 5, dims: { pad: 8 } })
+  expect(at(44)).toMatchObject({ panels: ['week', 'codex'], machines: 5 })
+  expect(at(43)).toMatchObject({ panels: ['week'], machines: 5, dims: { pad: 8 } })
+  expect(at(33)).toMatchObject({ panels: ['week'], machines: 5, dims: { pad: 8 } })
+  expect(at(32)).toMatchObject({ panels: ['week'], machines: 0, system: false })
+  expect(at(17)).toMatchObject({ panels: ['week'], machines: 0 })
+  expect(at(16)).toMatchObject({ panels: [], width: 0 })
+  // With no rings (no machines file) the same order holds.
+  expect(at(104, 0)).toMatchObject({ panels: three, spend: true, system: true, machines: 0 })
+  expect(at(30, 0)).toMatchObject({ panels: ['week', 'codex'], spend: false, system: false })
+  expect(at(25, 0)).toMatchObject({ panels: ['week'] })
   for (let columns = 1; columns <= 300; columns++) {
-    const l = desktop.desktopLayout(columns, true, true, 5)
-    // C M D never show without the rings, and the rings never without W.
-    if (l.system) expect(l.machines).toBe(5)
-    if (l.machines) expect(l.panels).toEqual(['week'])
-    expect(l.width).toBeLessThanOrEqual(Math.max(0, columns * 7 - 16))
+    for (const machines of [0, 5]) {
+      const l = desktop.desktopLayout(columns, true, true, machines)
+      // C M D never show without the rings (when there are any), and the rings never without Claude's week.
+      if (l.system && machines) expect(l.machines).toBe(5)
+      if (l.machines) expect(l.panels.length).toBeGreaterThan(0)
+      // Gemini never shows without Codex, and Codex never without Claude.
+      expect(l.panels).toEqual(three.slice(0, l.panels.length))
+      expect(l.width).toBeLessThanOrEqual(Math.max(0, columns * 7 - 16))
+    }
   }
 })
 
@@ -325,17 +342,22 @@ test('drawer uses existing readings only and disappears without a panel or syste
 test('the hover area covers only the Week group', () => {
   const layout = desktopLayout(160)
   const hover = weekHover(layout)!
-  const groupW = 24 + layout.barW + 5 + 30
+  const groupW = 18 + layout.barW + 5 + 30
   expect(Math.round(hover.left)).toBe(Math.round(12 * layout.scale))
   expect(Math.round(hover.width)).toBe(Math.round(groupW * layout.scale))
   expect(weekHover(desktopLayout(10))).toBe(null)
+  // Codex and Gemini each have their own spot, one group further along.
+  const codex = bars.groupHover(layout, 'codex')!
+  expect(Math.round(codex.left)).toBe(Math.round((12 + groupW + 14) * layout.scale))
+  expect(bars.groupHover(desktopLayout(20), 'codex')).toBe(null)
 })
 
 test('the band draws each pill letter in a severity ring, and only pills with a reading are pressable', () => {
   const band = bandSvg({ segments: [], contextPercent: null, spend: null, system: { ...sys, cpu: null }, now: 0 }, 160)
   expect(band.source).toContain('>C</text>')
   expect(band.source).toContain('stroke="#e0af68"')
-  expect(band.source.match(/stroke-dasharray/g)).toHaveLength(2)
+  // Three dashed empty usage groups and the two pill rings that have a reading.
+  expect(band.source.match(/stroke-dasharray/g)).toHaveLength(5)
   const hits = pillHits(band.layout, { ...sys, cpu: null })
   expect(hits.map(h => h.panel)).toEqual(['mem', 'disk'])
   for (const h of hits) expect(h.left + h.width).toBeLessThanOrEqual(band.width)
@@ -367,23 +389,23 @@ test('machine rings are the same size as the C M D rings and carry no percent', 
   for (const p of ['22%', '72%', '91%', '20%']) expect(band.source).not.toContain(`>${p}<`)
   // The off machine draws a dotted track and no fill.
   expect(band.source).toContain('stroke-dasharray="2 2"')
-  expect(band.alt).toBe('Week 64%, This week $1.0, 26 22%, 21 72%, PC 91%, M4 20%, M2 off, CPU 18%, Memory 71%, Disk 83%')
+  expect(band.alt).toBe('Claude week 64% used, Codex no reading yet, Gemini no reading yet, This week $1.0, 26 22%, 21 72%, PC 91%, M4 20%, M2 off, CPU 18%, Memory 71%, Disk 83%')
 })
 
-test('the All label is a native button between W and the pills, and the rings sit centred in that room', () => {
-  for (const columns of [72, 82, 120, 160, 300]) {
+test('the All label is a native button between the usage groups and the pills, and the rings sit centred in that room', () => {
+  for (const columns of [97, 107, 120, 160, 300]) {
     const band = bandSvg({ ...input, week: { percentUsed: 64 }, machines: rings }, columns)
     const buttons = bars.bandParts(band, sys).filter(p => p.kind === 'button') as { label: string; panel: string }[]
-    expect(buttons.map(b => b.label)).toEqual(['W', 'All', '18%', '71%', '83%'])
+    expect(buttons.map(b => b.label)).toEqual(['64%', 'All', '18%', '71%', '83%'])
     expect(buttons[1]!.panel).toBe('machines')
     const l = band.layout
-    const end = 24 + 5 + 30 + l.barW + (l.spend ? 14 + 48 : 0)
+    const end = 3 * (18 + 5 + 30 + l.barW) + 2 * 14 + (l.spend ? 14 + 48 : 0)
     const left = l.machinesX - end
     const right = l.pillsX - (l.machinesX + 22 + 5 * 16 + 4 * 7)
     expect(Math.abs(left - right)).toBeLessThan(1)
   }
   const none = bandSvg({ ...input, week: { percentUsed: 64 } }, 160)
-  expect((bars.bandParts(none, sys).filter(p => p.kind === 'button') as { label: string }[]).map(b => b.label)).toEqual(['W', '18%', '71%', '83%'])
+  expect((bars.bandParts(none, sys).filter(p => p.kind === 'button') as { label: string }[]).map(b => b.label)).toEqual(['64%', '18%', '71%', '83%'])
 })
 
 test('the All drawer lists each machine with its bars and when it last reported', () => {
@@ -429,24 +451,25 @@ test('the All drawer colors each bar by what uses it and shows the disk as space
 })
 
 test('a narrow session keeps Week, its percentage and all five circles on one row', () => {
-  const band = bandSvg({ ...input, week: { percentUsed: 87 }, machines: rings }, 32)
+  const band = bandSvg({ ...input, week: { percentUsed: 87 }, machines: rings }, 33)
   expect(band.layout.machines).toBe(5)
-  expect(band.width).toBeLessThanOrEqual(32 * 7 - 16)
-  expect(band.alt).toContain('Week 87%')
+  expect(band.width).toBeLessThanOrEqual(33 * 7 - 16)
+  expect(band.alt).toContain('Claude week 87% used')
   for (const m of rings) expect(band.source).toContain(`>${m.name}</text>`)
-  expect(band.source).toContain('>87%</text>')
+  // The percent is the native button over its spot, so the picture leaves it out.
+  expect(band.source).not.toContain('>87%</text>')
   // The same size for every circle, smaller than the full band's, and no percent beside them.
   const radii = [...band.source.matchAll(/<circle [^>]*r="([\d.]+)"/g)].map(m => Number(m[1]))
   expect(new Set(radii)).toEqual(new Set([6]))
   for (const p of ['22%', '72%', '91%', '20%']) expect(band.source).not.toContain(`>${p}<`)
   // W and All stay pressable, in that order, and every picture sits inside the row.
   const parts = bars.bandParts(band, null)
-  expect(parts.filter(p => p.kind === 'button').map(p => (p as { label: string }).label)).toEqual(['W', 'All'])
+  expect(parts.filter(p => p.kind === 'button').map(p => (p as { label: string }).label)).toEqual(['87%', 'All'])
   expect(parts.reduce((n, p) => n + (p.kind === 'picture' ? p.width : 0), 0)).toBeLessThanOrEqual(band.width)
   // One column fewer and there is no room: the circles give way, the percentage does not.
-  const narrower = bandSvg({ ...input, week: { percentUsed: 87 }, machines: rings }, 31)
+  const narrower = bandSvg({ ...input, week: { percentUsed: 87 }, machines: rings }, 32)
   expect(narrower.layout.machines).toBe(0)
-  expect(narrower.source).toContain('>87%</text>')
+  expect(bars.bandParts(narrower, null).filter(p => p.kind === 'button').map(p => (p as { label: string }).label)).toEqual(['87%'])
 })
 
 test('the All drawer stacks each machine in a narrow drawer so nothing overlaps', () => {

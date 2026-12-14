@@ -135,7 +135,7 @@ test('O14 the ssh script lists jobs on a Mac and on Linux, finds slots without a
   expect(REMOTE).not.toContain('claude-test-slots/slot-*')
   expect(REMOTE).not.toContain('simctl')
   expect(REMOTE).toContain('sysctl -n vm.swapusage')
-  expect(REMOTE.length).toBeLessThan(4000)
+  expect(REMOTE.length).toBeLessThan(4800)
 })
 
 test('O15 a Mac and a Linux answer each become ops on the card; a machine with no ops section still draws', () => {

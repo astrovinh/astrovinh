@@ -7,6 +7,8 @@ import { parseTop } from './load'
 import type { Top } from './load'
 import { buildOps, cleanOps, DEFAULT_CAP, JOBS_SH, parseSlots, parseSwapGb, SLOTS_SH } from './ops'
 import type { Ops, Tracker } from './ops'
+import { AI_SH, cleanAi, parseAi } from './ai'
+import type { AiUsage } from '../types'
 
 export type Card = {
   name: string
@@ -20,6 +22,8 @@ export type Card = {
   drives?: Drive[]
   /** What the machine is running: jobs, test slots, simulators, swap. Absent from an older card. */
   ops?: Ops
+  /** Codex and Gemini limits this machine could read; absent from an older card. */
+  ai?: AiUsage
 }
 
 /** Where this machine's own card goes, where to look for others, and who to ask over ssh. Kept per machine, outside git. */
@@ -80,7 +84,8 @@ export function parseCard(text: string | undefined): Card | null {
   const memShares = shares(c.top?.mem)
   const drives: Drive[] = Array.isArray(c.drives) ? c.drives.filter((d: any) => d && typeof d.name === 'string' && Number.isFinite(d.freeGb) && Number.isFinite(d.totalGb) && d.totalGb >= MIN_DRIVE_GB).slice(0, 12).map((d: any) => ({ name: d.name.slice(0, 12), freeGb: d.freeGb, totalGb: d.totalGb })) : []
   const ops = cleanOps(c.ops)
-  return { name: c.name, at: c.at, cpu: pct(c.cpu), memory: pct(c.memory), disk, ...(cpuShares && memShares ? { top: { cpu: cpuShares, mem: memShares } } : {}), ...(drives.length ? { drives } : {}), ...(ops ? { ops } : {}) }
+  const ai = cleanAi(c.ai)
+  return { name: c.name, at: c.at, cpu: pct(c.cpu), memory: pct(c.memory), disk, ...(cpuShares && memShares ? { top: { cpu: cpuShares, mem: memShares } } : {}), ...(drives.length ? { drives } : {}), ...(ops ? { ops } : {}), ...(ai ? { ai } : {}) }
 }
 
 /** How busy a machine is right now: the higher of CPU and memory. Disk fills slowly and stays in the drawer. */
@@ -106,7 +111,7 @@ const TOP = `ps -A -ww -o %cpu=,rss=,command= | cut -c1-120 | awk '$1>=0.2||$2>=
 // Every process with its parent, age and CPU time; the command stays only on lines that could be a job or a simulator.
 // The bracketed first letters keep this script from matching itself in the list it prints.
 const OPS = `ps -A -ww -o pid=,ppid=,etime=,time=,command= | cut -c1-200 | awk '{if($0~/[g]ate[.]sh|[c]odex|[x]codebuild|[j]est|[p]ytest|[v]itest|[t]est-slot|[l]aunchd_sim|Sim[A-Za-z]*Processor/)print;else print $1,$2,$3,$4,"-"}'`
-export const REMOTE = ['if [ "$(uname)" = Darwin ]; then', `echo @cores; sysctl -n hw.ncpu; echo @memsize; sysctl -n hw.memsize; echo @ps; ps -A -o %cpu=; echo @pressure; memory_pressure -Q; echo @swap; sysctl -n vm.swapusage; echo @df; df -k /System/Volumes/Data; echo @top; ${TOP}; echo @vols; df -k | grep ' /Volumes/' || true; echo @ops; ${OPS}; echo @slots; ${SLOTS_SH}; echo @jobs; ${JOBS_SH};`, 'else', `echo @cores; nproc; echo @stat; head -1 /proc/stat; sleep 1; head -1 /proc/stat; echo @free; free -b; echo @df; df -kP /; echo @top; ${TOP}; echo @vols; df -kP | grep -E ' /(media|mnt|run/media)/' || true; echo @ops; ${OPS}; echo @jobs; ${JOBS_SH};`, 'fi'].join(' ')
+export const REMOTE = ['if [ "$(uname)" = Darwin ]; then', `echo @cores; sysctl -n hw.ncpu; echo @memsize; sysctl -n hw.memsize; echo @ps; ps -A -o %cpu=; echo @pressure; memory_pressure -Q; echo @swap; sysctl -n vm.swapusage; echo @df; df -k /System/Volumes/Data; echo @top; ${TOP}; echo @vols; df -k | grep ' /Volumes/' || true; echo @ops; ${OPS}; echo @slots; ${SLOTS_SH}; echo @jobs; ${JOBS_SH};`, 'else', `echo @cores; nproc; echo @stat; head -1 /proc/stat; sleep 1; head -1 /proc/stat; echo @free; free -b; echo @df; df -kP /; echo @top; ${TOP}; echo @vols; df -kP | grep -E ' /(media|mnt|run/media)/' || true; echo @ops; ${OPS}; echo @jobs; ${JOBS_SH};`, 'fi;', `echo @ai; ${AI_SH}`].join(' ')
 
 function sections(out: string): Record<string, string> {
   const s: Record<string, string> = {}
@@ -159,7 +164,8 @@ export function parseRemote(name: string, out: string, now: number, ctx?: OpsCtx
   const linux = s.stat !== undefined
   const built = s.ops !== undefined ? buildOps({ machine: name, psOut: s.ops, slots: s.slots !== undefined ? parseSlots(s.slots) : null, linux, cap: ctx?.cap ?? DEFAULT_CAP, swapGb: parseSwapGb(`${s.swap ?? ''}${linux ? s.free ?? '' : ''}`), ...(s.jobs !== undefined ? { jobsOut: s.jobs } : {}), tracker: ctx?.tracker ?? {}, now }) : null
   if (built && ctx) ctx.tracker = built.tracker
-  return { name, at: now, cpu, memory, disk: parseDisk(s.df ?? ''), ...(top ? { top } : {}), ...(drives.length ? { drives } : {}), ...(built ? { ops: built.ops } : {}) }
+  const ai = s.ai !== undefined ? parseAi(s.ai, now) : {}
+  return { name, at: now, cpu, memory, disk: parseDisk(s.df ?? ''), ...(top ? { top } : {}), ...(drives.length ? { drives } : {}), ...(built ? { ops: built.ops } : {}), ...(ai.codex || ai.gemini ? { ai } : {}) }
 }
 
 type Run = (argv: string[], init?: { timeoutMs?: number }) => Promise<{ exitCode: number; stdout: string; stderr?: string }>

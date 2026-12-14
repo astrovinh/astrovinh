@@ -18,7 +18,10 @@ export type JobKind = 'gate' | 'lane' | 'build' | 'test'
 export type Job = { kind: JobKind; ageS: number; quietS: number; name?: string; noOutS?: number }
 /** What a machine is running: jobs (with how long each has done nothing), test slots, simulators and swap. */
 export type Ops = { jobs?: Job[]; queue?: string[]; idleWaitS?: number; slots?: { used: number; cap: number }; sims?: { booted: number; orphans: number }; swapGb?: number }
-export type MachineRow = { name: string; ops?: Ops; drives?: Drive[]; cpu: number | null; memory: number | null; disk: number | null; at: number | null; diskFreeGb?: number | null; top?: LoadTop | null }
+/** One tool's limit as last read: the used share of its week, when it renews, credits if known, and when it was read (ms). `from` names the machine that read it. */
+export type AiReading = { percentUsed: number; resetsAt?: string; credits?: number; at: number; from?: string }
+export type AiUsage = { codex?: AiReading; gemini?: AiReading }
+export type MachineRow = { name: string; ops?: Ops; ai?: AiUsage; drives?: Drive[]; cpu: number | null; memory: number | null; disk: number | null; at: number | null; diskFreeGb?: number | null; top?: LoadTop | null }
 
 export type Segment = { name: string; tokens: number; kind: 'used' | 'free' | 'buffer' | 'deferred' }
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
@@ -45,6 +48,7 @@ declare module 'claude-code' {
       system: System | null
       panel: 'cpu' | 'mem' | 'disk' | null
       weekOpen: boolean
+      aiOpen: 'codex' | 'gemini' | null
       machines: MachineRow[]
       machinesOpen: boolean
       cleanupView: View

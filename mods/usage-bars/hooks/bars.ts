@@ -139,13 +139,13 @@ type Reading = { percentUsed: number; resetsAt?: string }
 
 const H = 14
 const BAR_H = 4
-const LABEL_W = 24
+/** Room for a group's icon: 12 wide, a little air after it. */
+const LABEL_W = 18
 const BAR_MAX = 56
 const BAR_MIN = 12
 const PCT_GAP = 5
 const PCT_W = 30
 const GROUP_GAP = 14
-const GROUP_FIXED = LABEL_W + PCT_GAP + PCT_W
 const INK = '#8b8b8b'
 const FAINT = 'rgba(139,139,139,0.45)'
 const TRACK = 'rgba(139,139,139,0.22)'
@@ -173,14 +173,15 @@ const ALL_W = 22
  */
 type Dims = { pad: number; labelW: number; pctGap: number; pctW: number; groupGap: number; ringR: number; ringGap: number; allW: number; barMin: number }
 const FULL: Dims = { pad: PAD, labelW: LABEL_W, pctGap: PCT_GAP, pctW: PCT_W, groupGap: GROUP_GAP, ringR: PILL_R, ringGap: MACHINE_GAP, allW: ALL_W, barMin: BAR_MIN }
-const COMPACT: Dims = { pad: 8, labelW: 16, pctGap: 4, pctW: 24, groupGap: 10, ringR: 6, ringGap: 3, allW: 18, barMin: 10 }
+const COMPACT: Dims = { pad: 8, labelW: 18, pctGap: 4, pctW: 24, groupGap: 10, ringR: 6, ringGap: 3, allW: 18, barMin: 10 }
 const groupFixed = (d: Dims) => d.labelW + d.pctGap + d.pctW
 const ringW = (d: Dims) => d.ringR * 2 + 2
 function machinesW(n: number, d: Dims = FULL): number {
   return n ? d.allW + n * ringW(d) + (n - 1) * d.ringGap : 0
 }
 
-export const BAND_W = PAD * 2 + (GROUP_FIXED + BAR_MAX) * 3 + GROUP_GAP * 4 + COST_W
+/** The detail card's default width: three full groups and the cost, as the band was before the icons (a label was 24 wide). */
+export const BAND_W = PAD * 2 + (24 + PCT_GAP + PCT_W + BAR_MAX) * 3 + GROUP_GAP * 4 + COST_W
 export const BAND_H = 42
 
 /** One text size everywhere: 11 band units at this scale is about the host's small native text. */
@@ -197,8 +198,13 @@ export function bandScale(_columns: number | undefined): number {
   return BAND_SCALE
 }
 
+/** The three usage groups, left to right; Claude's week stays last when the band narrows. */
+export type UsagePanel = 'week' | 'codex' | 'gemini'
+const USAGE_PANELS: UsagePanel[] = ['week', 'codex', 'gemini']
+const USAGE_NAME: Record<UsagePanel, string> = { week: 'Claude week', codex: 'Codex', gemini: 'Gemini' }
+
 type DesktopLayout = {
-  panels: ('day' | 'week' | 'ctx')[]
+  panels: UsagePanel[]
   spend: boolean
   system: boolean
   barW: number
@@ -214,22 +220,24 @@ type DesktopLayout = {
 }
 
 /**
- * One line at any width: Week, then the machine rings, then the C M D pills. The bar shrinks first,
- * then dollars go, then the C M D pills, then the rings squeeze into the compact size, and below that they
- * go too; W and its percentage stay to the last. The band then
+ * One line at any width: Claude week, Codex and Gemini, then the machine rings, then the C M D pills. The bar
+ * shrinks first, then dollars go, then the C M D pills, then the rings squeeze into the compact size, then Gemini
+ * and Codex go, then the rings; Claude's week and its percentage stay to the last (below about 18 columns nothing fits). The band then
  * widens to the session (up to MODULE_MAX_PX), the pills at the right edge and the machine rings
  * centred in the room before them.
  */
 export function desktopLayout(columns: number | undefined, spend = true, system = true, machines = 0): DesktopLayout {
   const scale = bandScale(columns)
   const available = columns === undefined ? Infinity : columns * 7 - 16
-  const week = ['week'] as DesktopLayout['panels']
+  const all = USAGE_PANELS
+  const c = (panels: UsagePanel[], spend: boolean, system: boolean, machines: number, d: Dims) => ({ panels, spend, machines, system, d })
+  // Cost goes first, then the C M D pills, then the rings shrink, then Gemini, then Codex, then the rings; Claude's week stays.
   const candidates = [
-    { panels: week, spend, machines, system, d: FULL },
-    { panels: week, spend: false, machines, system, d: FULL },
-    { panels: week, spend: false, machines, system: false, d: FULL },
-    ...(machines ? [{ panels: week, spend: false, machines, system: false, d: COMPACT }] : []),
-    { panels: week, spend: false, machines: 0, system: false, d: FULL }
+    c(all, spend, system, machines, FULL),
+    c(all, false, system, machines, FULL),
+    c(all, false, false, machines, FULL),
+    ...(machines ? [c(all, false, false, machines, COMPACT), c(all.slice(0, 2), false, false, machines, COMPACT), c(all.slice(0, 1), false, false, machines, COMPACT)] : [c(all.slice(0, 2), false, false, 0, FULL)]),
+    c(all.slice(0, 1), false, false, 0, FULL)
   ]
   for (const c of candidates) {
     const n = c.panels.length
@@ -260,37 +268,40 @@ function tokens(n: number): string {
   return n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`
 }
 
-/** One label + bar + percent; `fills` are the bar's colored runs, in pixels from the left. */
-function group(i: number, label: string, fills: { width: number; color: string }[], pct: number | null, barW: number, d: Dims = FULL): string {
-  let x = 0
-  const runs = fills
-    .filter(f => f.width > 0)
-    .map(f => {
-      const r = `<rect x="${x}" width="${f.width}" height="${BAR_H}" fill="${f.color}"/>`
-      x += f.width
-      return r
-    })
-    .join('')
-
-  return (
-    `<g transform="translate(${i * (groupFixed(d) + barW + d.groupGap)} 0)">` +
-    `<text x="0" y="10.5" fill="${INK}">${label}</text>` +
-    `<g transform="translate(${d.labelW} ${(H - BAR_H) / 2})">` +
-    `<clipPath id="c${i}"><rect width="${barW}" height="${BAR_H}" rx="${BAR_H / 2}"/></clipPath>` +
-    `<rect width="${barW}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${TRACK}"/>` +
-    `<g clip-path="url(#c${i})">${runs}</g></g>` +
-    `<text x="${d.labelW + barW + d.pctGap}" y="10.5" fill="${pct === null ? FAINT : INK}">${pct === null ? '\u2013' : `${Math.round(pct)}%`}</text>` +
-    `</g>`
-  )
+/** The mark in front of each group, 12 wide: a starburst for Claude, a code box for Codex, a sparkle for Gemini. */
+function icon(kind: UsagePanel): string {
+  if (kind === 'week') {
+    const spokes = Array.from({ length: 8 }, (_, k) => {
+      const a = (k * Math.PI) / 4
+      return `<line x1="6" y1="6" x2="${(6 + 5.2 * Math.cos(a)).toFixed(2)}" y2="${(6 + 5.2 * Math.sin(a)).toFixed(2)}" stroke="#d97757" stroke-width="1.6" stroke-linecap="round"/>`
+    }).join('')
+    return `<g transform="translate(0 1)">${spokes}</g>`
+  }
+  if (kind === 'codex') {
+    return '<g transform="translate(0 1)"><rect x="0.8" y="0.8" width="10.4" height="10.4" rx="3" fill="none" stroke="#b58cf0" stroke-width="1.6"/><path d="M4.2 4 L2.6 6 L4.2 8 M7.8 4 L9.4 6 L7.8 8" fill="none" stroke="#b58cf0" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></g>'
+  }
+  return '<g transform="translate(0 1)"><path d="M6 0 C6.6 4 8 5.4 12 6 C8 6.6 6.6 8 6 12 C5.4 8 4 6.6 0 6 C4 5.4 5.4 4 6 0 Z" fill="#8ab4f8"/></g>'
 }
 
-function limitGroup(i: number, label: string, r: Reading | undefined, barW: number, d: Dims = FULL): string {
-  if (!r) return group(i, label, [], null, barW, d)
-  const used = limitCells(r.percentUsed, barW)[0]!
-  return group(i, label, [{ width: used.width, color: used.color! }], r.percentUsed, barW, d)
+/**
+ * One usage group: icon, bar, percent. A reading draws its bar in the severity colour and leaves the percent to the
+ * native button laid over that spot (as the pills do); no reading draws a dashed track and a dash, quieter.
+ * Claude's week keeps a button even then, so its detail (reset time, today's spend) stays reachable.
+ */
+function usageGroup(i: number, kind: UsagePanel, pct: number | null, barW: number, d: Dims = FULL): string {
+  const x = i * (groupFixed(d) + barW + d.groupGap)
+  const y = (H - BAR_H) / 2
+  const bar = pct === null
+    ? `<g transform="translate(${d.labelW} ${y})"><rect width="${barW}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${TRACK}" stroke="${FAINT}" stroke-width="0.8" stroke-dasharray="2 2"/></g>`
+    : `<g transform="translate(${d.labelW} ${y})"><clipPath id="c${i}"><rect width="${barW}" height="${BAR_H}" rx="${BAR_H / 2}"/></clipPath>` +
+      `<rect width="${barW}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${TRACK}"/>` +
+      `<g clip-path="url(#c${i})"><rect x="0" width="${limitCells(pct, barW)[0]!.width}" height="${BAR_H}" fill="${severityColor(pct)}"/></g></g>`
+  const dash = pct === null && kind !== 'week' ? `<text x="${d.labelW + barW + d.pctGap}" y="10.5" fill="${FAINT}">\u2013</text>` : ''
+  return `<g transform="translate(${x} 0)">${pct === null ? `<g opacity="0.55">${icon(kind)}</g>` : icon(kind)}${bar}${dash}</g>`
 }
 
-import type { MachineRow, Spend, System } from '../types'
+import type { AiUsage, MachineRow, Spend, System } from '../types'
+import { liveAi } from './ai'
 export type { MachineRow }
 import { ring } from './system'
 import { KINDS, KIND_NAME, LOAD_COLOR, scaled } from './load'
@@ -300,7 +311,7 @@ import type { Kind, Shares } from './load'
 /** One ring per machine: how busy it is now, or off when its last reading is too old. */
 export type MachineRing = { name: string; load: number | null; off: boolean }
 
-type BandInput = { day?: Reading; week?: Reading; segments: Seg[]; contextPercent: number | null; spend: Spend | null; system: System | null; now: number; machines?: MachineRing[] }
+type BandInput = { day?: Reading; week?: Reading; segments: Seg[]; contextPercent: number | null; spend: Spend | null; system: System | null; now: number; machines?: MachineRing[]; ai?: AiUsage }
 
 /** Dollars cut short, never rounded up: $0.42, $3.4, $12, $1.2k, $12k. */
 export function usd(n: number): string {
@@ -313,13 +324,13 @@ export function usd(n: number): string {
 }
 
 /** Week, the machine rings and the C M D pills share one row. */
-export function bandSvg(a: BandInput, columns?: number): { source: string; alt: string; width: number; height: number; layout: DesktopLayout; inner: string } {
+export function bandSvg(a: BandInput, columns?: number): { source: string; alt: string; width: number; height: number; layout: DesktopLayout; inner: string; usage: { panel: UsagePanel; percent: number | null }[] } {
   const machines = a.machines ?? []
   const layout = desktopLayout(columns, a.spend !== null, a.system !== null, machines.length)
 
-  const pct = (r?: Reading) => (r ? `${Math.round(r.percentUsed)}%` : 'no reading')
+  const usage = layout.panels.map(panel => ({ panel, percent: panel === 'week' ? a.week?.percentUsed ?? null : liveAi(a.ai?.[panel], a.now)?.percentUsed ?? null }))
   const alt =
-    `Week ${pct(a.week)}` +
+    usage.map(u => `${USAGE_NAME[u.panel]} ${u.percent === null ? 'no reading yet' : `${Math.round(u.percent)}% used`}`).join(', ') +
     (a.spend === null ? '' : `, This week ${usd(a.spend.week)}`) +
     (layout.machines ? machines.map(m => `, ${m.name} ${m.off || m.load === null ? 'off' : `${Math.round(m.load)}%`}`).join('') : '') +
     sysItems(a.system).map(i => `, ${i.name} ${Math.round(i.percent)}%`).join('')
@@ -329,7 +340,7 @@ export function bandSvg(a: BandInput, columns?: number): { source: string; alt: 
   const baseWidth = width / layout.scale
   // Week's letter is the native button in the row at this spot (see bandParts), so the picture leaves it out.
   const d = layout.dims
-  const groups = layout.panels.map((_, i) => limitGroup(i, '', a.week, layout.barW, d)).join('')
+  const groups = usage.map((u, i) => usageGroup(i, u.panel, u.percent, layout.barW, d)).join('')
   const inner =
     `<g transform="translate(${d.pad} ${(BAND_H - H) / 2})">` + groups +
     (!layout.spend || a.spend === null ? '' : `<text x="${layout.panels.length * (groupFixed(d) + layout.barW + d.groupGap)}" y="10.5" fill="${INK}">${usd(a.spend.week)}</text>`) +
@@ -338,12 +349,12 @@ export function bandSvg(a: BandInput, columns?: number): { source: string; alt: 
     `</g>`
   const source = svgOpen(baseWidth, BAND_H, layout.scale, 11) + inner + `</svg>`
 
-  return { source: width ? source : '', alt, width, height, layout, inner }
+  return { source: width ? source : '', alt, width, height, layout, inner, usage }
 }
 
 export type BandPart =
   | { kind: 'picture'; source: string; alt: string; width: number; height: number }
-  | { kind: 'button'; key: string; label: string; panel: Panel | 'week' | 'machines' }
+  | { kind: 'button'; key: string; label: string; panel: Panel | UsagePanel | 'machines' }
 
 /**
  * The band as it is drawn on the desktop: windows onto the one picture, with a native text button
@@ -354,9 +365,13 @@ export function bandParts(band: ReturnType<typeof bandSvg>, sys: System | null):
   const { layout, inner, alt } = band
   if (!band.width) return []
   const base = band.width / layout.scale
-  const week = layout.panels.indexOf('week')
-  const slots: { x: number; label: string; key: string; panel: Panel | 'week' | 'machines' }[] = [
-    ...(week < 0 ? [] : [{ x: layout.dims.pad + week * (groupFixed(layout.dims) + layout.barW + layout.dims.groupGap), label: 'W', key: 'usage-week', panel: 'week' as const }]),
+  const d = layout.dims
+  const slots: { x: number; label: string; key: string; panel: Panel | UsagePanel | 'machines' }[] = [
+    // Each reading's percent is a native button; Claude's week keeps one (a dash) with no reading, Codex and Gemini do not.
+    ...band.usage.flatMap((u, i) => u.percent === null && u.panel !== 'week' ? [] : [{
+      x: d.pad + i * (groupFixed(d) + layout.barW + d.groupGap) + d.labelW + layout.barW + d.pctGap,
+      label: u.percent === null ? '\u2013' : `${Math.round(u.percent)}%`, key: `usage-${u.panel}`, panel: u.panel
+    }]),
     ...(!layout.machines ? [] : [{ x: layout.dims.pad + layout.machinesX, label: ALL_LABEL, key: 'usage-machines', panel: 'machines' as const }]),
     ...(!layout.system ? [] : systemPills(sys).flatMap((p, i) => p.enabled
       ? [{ x: PAD + layout.pillsX + i * (PILL_W + PILL_GAP) + PILL_TEXT, label: p.value, key: `usage-${p.panel}`, panel: p.panel }]
@@ -714,14 +729,15 @@ export function spacerSvg(width: number, height = 1): string {
   return svgOpen(width, height) + `<rect width="${width}" height="${height}" fill="none"/>` + '</svg>'
 }
 
-/** Where the Week group sits in the band, in pixels, so the hover can be aimed at it alone. */
-export function weekHover(layout: DesktopLayout): { left: number; width: number; height: number } | null {
-  const i = layout.panels.indexOf('week')
+/** Where a usage group sits in the band, in pixels, or null when the band is too narrow to draw it. */
+export function groupHover(layout: DesktopLayout, kind: UsagePanel): { left: number; width: number; height: number } | null {
+  const i = layout.panels.indexOf(kind)
   if (i < 0) return null
   const d = layout.dims
   const groupW = groupFixed(d) + layout.barW
   return { left: (d.pad + i * (groupW + d.groupGap)) * layout.scale, width: groupW * layout.scale, height: BAND_H * layout.scale }
 }
+export const weekHover = (layout: DesktopLayout) => groupHover(layout, 'week')
 
 /** About how wide `s` draws at 10px in the system font, a little generous so text never collides. */
 export function textWidth(s: string): number {
@@ -776,8 +792,25 @@ function card(lines: CardLine[], scale: number, maxWidth: number, reserve = 0): 
   }
 }
 
-/** One plain hover line with reset times and today's spend. */
-export function detailSvg(a: BandInput, scale = 1, maxWidth = BAND_W * scale): Card {
+/** "just now" for a fresh reading, else how long ago; never negative. */
+const readAgo = (ms: number) => (ago(Math.max(0, ms)) === 'now' ? 'just now' : ago(Math.max(0, ms)))
+
+/** One plain line for Codex or Gemini: when it renews, credits if known, and how old the reading is and where it came from. */
+function aiDetail(kind: 'codex' | 'gemini', a: BandInput): string {
+  const name = USAGE_NAME[kind]
+  const r = liveAi(a.ai?.[kind], a.now)
+  if (!r) return `No ${name} reading yet`
+  const parts = [
+    ...(r.resetsAt ? [`${name} resets in ${untilReset(r.resetsAt, a.now)}`] : [name]),
+    ...(r.credits === undefined ? [] : [`${+r.credits.toFixed(2)} credits left`]),
+    `read ${readAgo(a.now - r.at)}${r.from ? ` on ${r.from}` : ''}`
+  ]
+  return parts.join(' \u00b7 ')
+}
+
+/** One plain hover line with reset times and today's spend; for Codex or Gemini, its own line. */
+export function detailSvg(a: BandInput, scale = 1, maxWidth = BAND_W * scale, which: UsagePanel = 'week'): Card {
+  if (which !== 'week') return card([{ text: aiDetail(which, a) }], scale, maxWidth)
   const parts: string[] = []
   if (a.day?.resetsAt) parts.push(`Day resets in ${untilReset(a.day.resetsAt, a.now)}`)
   if (a.week?.resetsAt) parts.push(`Week resets in ${untilReset(a.week.resetsAt, a.now)}`)
