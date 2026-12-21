@@ -18,7 +18,7 @@ export function accountKey(secure: string, configDir: string): string {
 }
 
 /** `s-second` reads as "second"; a separate settings folder says so. */
-export const accountName = (key: string) => (key === 'main' ? 'main' : key.startsWith('s-') ? key.slice(2) : `${key.slice(2).replace(/^claude-/, '')} folder`)
+export const accountName = (key: string) => (key === 'main' ? 'main' : key.startsWith('s-') ? key.slice(2) : key.slice(2).replace(/^claude-/, ''))
 
 const limit = (v: any): Limit | undefined =>
   v && typeof v === 'object' && typeof v.percentUsed === 'number' && Number.isFinite(v.percentUsed)
@@ -50,10 +50,15 @@ function newer(mine: Limit | undefined, stored: Limit | undefined): boolean {
   return mine.percentUsed > stored.percentUsed
 }
 
-export function mergeAccount(prev: Account | null, key: string, limits: Limit[], now: number): Account {
+/** `answered`: this session's numbers changed since it last looked, so they are what this login says now. */
+export function mergeAccount(prev: Account | null, key: string, limits: Limit[], now: number, answered = false): Account {
   const mine = { week: limits.find(l => l.kind === 'seven_day'), day: limits.find(l => l.kind === 'five_hour') }
-  const week = newer(mine.week, prev?.week) ? mine.week : prev?.week
-  const day = newer(mine.day, prev?.day) ? mine.day : prev?.day
+  // One login has one running weekly reset: a different one means the login under this key was switched.
+  const a = resetMs(mine.week)
+  const b = resetMs(prev?.week)
+  const switched = answered && a > now && b > now && Math.abs(a - b) > SAME_MS
+  const week = switched || newer(mine.week, prev?.week) ? mine.week : prev?.week
+  const day = switched ? mine.day : newer(mine.day, prev?.day) ? mine.day : prev?.day
   const changed = week !== prev?.week || day !== prev?.day
   return { key, seen: now, at: changed || !prev ? now : prev.at, ...(week ? { week } : {}), ...(day ? { day } : {}) }
 }
@@ -65,6 +70,27 @@ function sameLogin(a: { week?: Limit; day?: Limit }, b: { week?: Limit; day?: Li
   const x = resetMs(a.day)
   const y = resetMs(b.day)
   return !(x > now && y > now) || near(x, y)
+}
+
+/**
+ * This window's numbers when other sessions are open: its live reading, unless that is missing or past its reset, or
+ * the same login has a newer one elsewhere. With no other session open the live reading is left as it is.
+ */
+export function mineNow(files: Account[], mineKey: string, live: Limit[], now: number): { week?: Limit; day?: Limit } {
+  const running = (l: Limit | undefined) => (l && !(resetMs(l) <= now) ? l : undefined)
+  const asIs = { week: live.find(l => l.kind === 'seven_day'), day: live.find(l => l.kind === 'five_hour') }
+  const open = files.filter(f => now - f.seen <= OPEN_MS)
+  if (!open.some(f => f.key !== mineKey)) return asIs
+  let week = running(asIs.week)
+  let day = running(asIs.day)
+  const take = (f: Account) => {
+    if (newer(running(f.week), week)) week = f.week
+    if (newer(running(f.day), day)) day = f.day
+  }
+  const own = open.find(f => f.key === mineKey)
+  if (!week && own) take(own)
+  for (const f of open) if (f.key !== mineKey && week && sameLogin(f, { week, day }, now)) take(f)
+  return { ...(week ? { week } : {}), ...(day ? { day } : {}) }
 }
 
 /** The other logins with a session open now: one each, by key, at most three. */

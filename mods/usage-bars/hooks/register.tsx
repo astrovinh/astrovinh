@@ -5,7 +5,7 @@ import type { Limit, Segment, Spend, System } from '../types'
 import { bandInset, bandParts, bandSvg, contextCells, detailSvg, drawer, groupHover, limitCells, machinesSvg, terminalLayout, usd, weekHover } from './bars'
 import type { Cell, Panel, UsagePanel } from './bars'
 import { AI_SH, freshestAi, parseAi } from './ai'
-import { accountKey, mergeAccount, otherAccounts, parseAccount, type Account } from './accounts'
+import { accountKey, mergeAccount, mineNow, otherAccounts, parseAccount, type Account } from './accounts'
 import { parseLedger, record, totals } from './ledger'
 import type { Ledger } from './ledger'
 import { parseCpu, parseDisk, parseDrives, parseMemory } from './system'
@@ -93,6 +93,7 @@ async function localOps($: any, psOut: string, slotsOut: string, swap: string, j
 }
 
 let myKey = ''
+let lastLimits: string | null = null
 /** Writes this login's limits and reads the other open ones. */
 async function shareAccounts($: any) {
   if (!myKey) {
@@ -106,7 +107,8 @@ async function shareAccounts($: any) {
   const folder = `${$.plugin.root}/.accounts`
   const mineLimits = await read($, limits)
   const path = `${folder}/${myKey}.json`
-  const mine = mergeAccount(parseAccount(await $.fs.read(path).catch(() => undefined)), myKey, mineLimits, now)
+  const mine = mergeAccount(parseAccount(await $.fs.read(path).catch(() => undefined)), myKey, mineLimits, now, lastLimits !== null && lastLimits !== JSON.stringify(mineLimits))
+  lastLimits = JSON.stringify(mineLimits)
   await $.fs.write(path, JSON.stringify(mine))
   const files: Account[] = []
   for (const f of await $.fs.list(folder)) {
@@ -114,7 +116,7 @@ async function shareAccounts($: any) {
     const a = parseAccount(await $.fs.read(`${folder}/${f.name}`).catch(() => undefined))
     if (a) files.push(a)
   }
-  await update($, accounts, () => otherAccounts(files, myKey, mineLimits, now))
+  await update($, accounts, () => files)
 }
 
 /** Reads CPU, memory, disk and battery; about 0.03 s of work, skipped while one is running. */
@@ -322,7 +324,11 @@ export const register: Register = on => {
     if (e.surface === 'desktop') {
       const { Box, Svg, Button, Text } = $.ui.resolve(e)
       const rows = await read($, machines)
-      const input = { day, week, segments: segs, contextPercent: pct, spend: spent, system: sys, now, ai: freshestAi(rows), accounts: await read($, accounts) }
+      const input = { day, week, segments: segs, contextPercent: pct, spend: spent, system: sys, now, ai: freshestAi(rows) }
+      // Worked out as it is drawn, so this window's live numbers are never behind.
+      const files = await read($, accounts)
+      const best = mineNow(files, myKey, lims, now)
+      Object.assign(input, { week: best.week, day: best.day, accounts: otherAccounts(files, myKey, Object.values(best), now) })
       const rings = rows.map(r => {
         const load = [r.cpu, r.memory].filter((n): n is number => n !== null)
         return { name: r.name, load: load.length ? Math.max(...load) : null, off: r.at === null || now - r.at > STALE_MS }

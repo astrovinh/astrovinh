@@ -1,5 +1,5 @@
 import { test, expect } from 'claude-code/testing'
-import { accountKey, parseAccount, mergeAccount, otherAccounts, type Account } from './accounts'
+import { accountKey, parseAccount, mergeAccount, mineNow, otherAccounts, type Account } from './accounts'
 import { bandSvg, bandParts, desktopLayout, detailSvg, groupHover } from './bars'
 
 const NOW = Date.parse('2026-12-21T20:00:00Z')
@@ -86,4 +86,18 @@ test('C11 C14 the detail keeps today’s line and adds one per account', () => {
   expect(many).toContain('second')
   expect(many).toContain('72% used')
   expect(many).toContain('read 2 min ago')
+})
+
+test('C19 C21 my login takes its newest number, and an expired one is not shown beside others', () => {
+  const same = acct('s-second', 72, { week: lim(72, 50) })
+  expect(mineNow([same], 'main', [lim(46, 50)], NOW).week?.percentUsed).toBe(72)
+  expect(mineNow([acct('s-gmail', 90, { week: lim(90, 30) })], 'main', [lim(46, 50)], NOW).week?.percentUsed).toBe(46)
+  expect(mineNow([acct('s-gmail', 3)], 'main', [lim(95, -1)], NOW).week).toBe(undefined)
+  expect(mineNow([], 'main', [lim(95, -1)], NOW).week?.percentUsed).toBe(95)
+})
+
+test('C20 a switched login replaces the old numbers only on a fresh answer', () => {
+  const stored = acct('main', 80, { week: lim(80, 120) })
+  expect(mergeAccount(stored, 'main', [lim(5, 48)], NOW).week?.percentUsed).toBe(80)
+  expect(mergeAccount(stored, 'main', [lim(5, 48)], NOW, true).week?.percentUsed).toBe(5)
 })

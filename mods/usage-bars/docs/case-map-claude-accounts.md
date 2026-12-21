@@ -31,4 +31,7 @@ Added after the blind review (sentinel, 21 Dec):
 | C15 | authority | my own numbers | always this session's live reading, never a file |
 | C16 | time | a reloaded or idle session holds old numbers | within one week window usage only grows, so the higher number wins; a later window beats an earlier one |
 | C17 | data | merging by weekly reset | both resets must exist; if both have a live 5-hour reset it must match too |
+| C19 | authority | my login has a higher number in another open window | that number is mine (C4 wins over C15) |
+| C20 | lifecycle | `/login` to another account in one window | its first fresh answer replaces the old numbers |
+| C21 | time | my live reading is past its reset while others are open | the old percent is not shown |
 | C18 | data | order | mine first, then by key; label, bars and lines use the same order |
