@@ -5,6 +5,7 @@ import type { Limit, Segment, Spend, System } from '../types'
 import { bandInset, bandParts, bandSvg, contextCells, detailSvg, drawer, groupHover, limitCells, machinesSvg, terminalLayout, usd, weekHover } from './bars'
 import type { Cell, Panel, UsagePanel } from './bars'
 import { AI_SH, freshestAi, parseAi } from './ai'
+import { accountKey, mergeAccount, otherAccounts, parseAccount, type Account } from './accounts'
 import { parseLedger, record, totals } from './ledger'
 import type { Ledger } from './ledger'
 import { parseCpu, parseDisk, parseDrives, parseMemory } from './system'
@@ -32,6 +33,7 @@ const aiOpen = atom({ plugin: 'usage-bars', key: 'aiOpen' } as const, null as 'c
 const machines = atom({ plugin: 'usage-bars', key: 'machines' } as const, [] as MachineRow[])
 const machinesOpen = atom({ plugin: 'usage-bars', key: 'machinesOpen' } as const, false)
 
+const accounts = atom({ plugin: 'usage-bars', key: 'accounts' } as const, [] as Account[])
 const usageReport = atom({ plugin: 'usage-bars', key: 'usage' } as const, null as Usage | null)
 const cleanupView = atom({ plugin: 'usage-bars', key: 'cleanupView' } as const, initialView())
 
@@ -90,6 +92,31 @@ async function localOps($: any, psOut: string, slotsOut: string, swap: string, j
   })
 }
 
+let myKey = ''
+/** Writes this login's limits and reads the other open ones. */
+async function shareAccounts($: any) {
+  if (!myKey) {
+    const r = await $.process.run(['sh', '-c', 'printf "%s\\n%s" "$CLAUDE_SECURESTORAGE_CONFIG_DIR" "$CLAUDE_CONFIG_DIR"'], { timeoutMs: 3000 }).catch(() => null)
+    // With the login unknown, nothing is written: it would be filed under the wrong name.
+    if (!r || r.exitCode !== 0) return
+    const [secure = '', dir = ''] = r.stdout.split('\n')
+    myKey = accountKey(secure, dir)
+  }
+  const now = await $.clock.now()
+  const folder = `${$.plugin.root}/.accounts`
+  const mineLimits = await read($, limits)
+  const path = `${folder}/${myKey}.json`
+  const mine = mergeAccount(parseAccount(await $.fs.read(path).catch(() => undefined)), myKey, mineLimits, now)
+  await $.fs.write(path, JSON.stringify(mine))
+  const files: Account[] = []
+  for (const f of await $.fs.list(folder)) {
+    if (f.kind !== 'file' || !f.name.endsWith('.json')) continue
+    const a = parseAccount(await $.fs.read(`${folder}/${f.name}`).catch(() => undefined))
+    if (a) files.push(a)
+  }
+  await update($, accounts, () => otherAccounts(files, myKey, mineLimits, now))
+}
+
 /** Reads CPU, memory, disk and battery; about 0.03 s of work, skipped while one is running. */
 async function pollSystem($: any) {
   if (polling) return
@@ -120,6 +147,7 @@ async function pollSystem($: any) {
       drives
     }
     await update($, system, () => s)
+    await shareAccounts($).catch(() => {})
     const ops = await localOps($, opsPs, slotsOut, swap, jobsOut)
     await shareLoad($, s, ops, await readAi($))
   } finally {
@@ -294,7 +322,7 @@ export const register: Register = on => {
     if (e.surface === 'desktop') {
       const { Box, Svg, Button, Text } = $.ui.resolve(e)
       const rows = await read($, machines)
-      const input = { day, week, segments: segs, contextPercent: pct, spend: spent, system: sys, now, ai: freshestAi(rows) }
+      const input = { day, week, segments: segs, contextPercent: pct, spend: spent, system: sys, now, ai: freshestAi(rows), accounts: await read($, accounts) }
       const rings = rows.map(r => {
         const load = [r.cpu, r.memory].filter((n): n is number => n !== null)
         return { name: r.name, load: load.length ? Math.max(...load) : null, off: r.at === null || now - r.at > STALE_MS }

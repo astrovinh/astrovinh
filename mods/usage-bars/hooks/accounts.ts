@@ -1,0 +1,81 @@
+// One usage bar per Claude login. Each session writes its own limits under `.accounts/`, keyed by the two
+// variables that pick a login; no login file is read.
+import type { Limit } from '../types'
+
+export type Account = { key: string; seen: number; at: number; week?: Limit; day?: Limit }
+
+/** A session that has not written for this long is closed. */
+export const OPEN_MS = 90_000
+const SAME_MS = 10 * 60_000
+
+const plain = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24)
+
+export function accountKey(secure: string, configDir: string): string {
+  const a = plain(secure)
+  if (a) return `s-${a}`
+  const b = plain(configDir.replace(/\/+$/, '').split('/').pop() ?? '')
+  return b ? `c-${b}` : 'main'
+}
+
+/** `s-second` reads as "second"; a separate settings folder says so. */
+export const accountName = (key: string) => (key === 'main' ? 'main' : key.startsWith('s-') ? key.slice(2) : `${key.slice(2).replace(/^claude-/, '')} folder`)
+
+const limit = (v: any): Limit | undefined =>
+  v && typeof v === 'object' && typeof v.percentUsed === 'number' && Number.isFinite(v.percentUsed)
+    ? { kind: String(v.kind), percentUsed: Math.max(0, Math.min(100, v.percentUsed)), ...(typeof v.resetsAt === 'string' && Number.isFinite(Date.parse(v.resetsAt)) ? { resetsAt: v.resetsAt } : {}) }
+    : undefined
+
+export function parseAccount(text: unknown): Account | null {
+  let o: any
+  try {
+    o = JSON.parse(String(text))
+  } catch {
+    return null
+  }
+  if (!o || typeof o.key !== 'string' || !/^[A-Za-z0-9_-]{1,26}$/.test(o.key) || !Number.isFinite(o.seen) || !Number.isFinite(o.at)) return null
+  const week = limit(o.week)
+  const day = limit(o.day)
+  return { key: o.key, seen: o.seen, at: o.at, ...(week ? { week } : {}), ...(day ? { day } : {}) }
+}
+
+const resetMs = (l: Limit | undefined) => (l?.resetsAt ? Date.parse(l.resetsAt) : NaN)
+
+/** Within one window usage only grows, so the higher number is the newer one; a later window beats an earlier one. */
+function newer(mine: Limit | undefined, stored: Limit | undefined): boolean {
+  if (!mine) return false
+  if (!stored) return true
+  const a = resetMs(mine)
+  const b = resetMs(stored)
+  if (Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) > SAME_MS) return a > b
+  return mine.percentUsed > stored.percentUsed
+}
+
+export function mergeAccount(prev: Account | null, key: string, limits: Limit[], now: number): Account {
+  const mine = { week: limits.find(l => l.kind === 'seven_day'), day: limits.find(l => l.kind === 'five_hour') }
+  const week = newer(mine.week, prev?.week) ? mine.week : prev?.week
+  const day = newer(mine.day, prev?.day) ? mine.day : prev?.day
+  const changed = week !== prev?.week || day !== prev?.day
+  return { key, seen: now, at: changed || !prev ? now : prev.at, ...(week ? { week } : {}), ...(day ? { day } : {}) }
+}
+
+/** The same login: the same weekly reset, and the same 5-hour reset when both still have one running. */
+function sameLogin(a: { week?: Limit; day?: Limit }, b: { week?: Limit; day?: Limit }, now: number): boolean {
+  const near = (x: number, y: number) => Math.abs(x - y) <= SAME_MS
+  if (!near(resetMs(a.week), resetMs(b.week))) return false
+  const x = resetMs(a.day)
+  const y = resetMs(b.day)
+  return !(x > now && y > now) || near(x, y)
+}
+
+/** The other logins with a session open now: one each, by key, at most three. */
+export function otherAccounts(files: Account[], mineKey: string, mineLimits: Limit[], now: number): Account[] {
+  const mine = { week: mineLimits.find(l => l.kind === 'seven_day'), day: mineLimits.find(l => l.kind === 'five_hour') }
+  const out: Account[] = []
+  for (const f of files.filter(f => f.key !== mineKey && now - f.seen <= OPEN_MS).sort((a, b) => a.key.localeCompare(b.key))) {
+    if (sameLogin(f, mine, now)) continue
+    const i = out.findIndex(o => sameLogin(o, f, now))
+    if (i < 0) out.push(f)
+    else if (f.at > out[i]!.at) out[i] = { ...f, key: out[i]!.key }
+  }
+  return out.slice(0, 3)
+}

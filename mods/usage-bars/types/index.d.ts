@@ -44,6 +44,7 @@ declare module 'claude-code' {
       window: number
       contextPercent: number | null
       limits: Limit[]
+      accounts: { key: string; seen: number; at: number; week?: Limit; day?: Limit }[]
       spend: Spend | null
       system: System | null
       panel: 'cpu' | 'mem' | 'disk' | null

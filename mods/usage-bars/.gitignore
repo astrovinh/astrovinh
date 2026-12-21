@@ -3,3 +3,4 @@
 .debug/
 machines.local.json
 .cache/
+.accounts/
