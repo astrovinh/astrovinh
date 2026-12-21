@@ -326,7 +326,7 @@ export const register: Register = on => {
       const rows = await read($, machines)
       const input = { day, week, segments: segs, contextPercent: pct, spend: spent, system: sys, now, ai: freshestAi(rows) }
       // Worked out as it is drawn, so this window's live numbers are never behind.
-      const files = await read($, accounts)
+      const files = (await read($, accounts)) ?? []
       const best = mineNow(files, myKey, lims, now)
       Object.assign(input, { week: best.week, day: best.day, accounts: otherAccounts(files, myKey, Object.values(best), now) })
       const rings = rows.map(r => {
