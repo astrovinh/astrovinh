@@ -103,3 +103,37 @@ callers (counted above), actors (Astro on any of five machines; a machine with n
 | M13 | access | `gemini.json` is a link to a credential file | link is skipped, 400 bytes read at most | ai.test C3 + manual symlink run |
 | M14 | access | screen readers on the native percent | the picture's description names every drawn group; the native button text is the percent (host limit: a button has no separate label) | usage-groups F5 |
 | M15 | lifecycle | a detail left open when its group is dropped or expires | detail hides with its group | register M15 |
+
+## Gemini auto refresh (21 Dec 2026)
+
+The number is saved only by agy's status line, which runs only in the interactive screen. Fix: when the saved reading is over 10 minutes old, open `agy` in a hidden terminal, send no prompt, wait for the status line to save, close it. No visible change to the band.
+
+Where: `readAi` (one caller, `pollSystem`, this Mac only) starts it and does not wait. The logic is one python3 program (`hooks/gemini-refresh.py`) so it can be run by a test with a fake `agy`.
+
+| # | Category | Case | Expected |
+|---|---|---|---|
+| R1 | time | gemini.json saved under 10 min ago | agy not started |
+| R2 | time | gemini.json over 10 min old | agy started once, file re-saved, process closed |
+| R3 | time | the number has not changed | status line script still updates the file time, so the age is true |
+| R4 | setup | no gemini.json (status line never set up), or it is a link | nothing started |
+| R5 | setup | no `agy` on PATH or in /opt/homebrew/bin | nothing happens, no error |
+| R6 | concurrency | several Claude sessions at once | one lock, one agy |
+| R7 | lifecycle | agy never saves (offline, signed out, hangs) | killed at 45 s; next try no sooner than 10 min later |
+| R8 | access | folder trust question | never answered; run in the mod's own `.cache/agy` folder |
+| R9 | access | signed out and agy tries to open a browser | `open` is replaced by a do-nothing stub for that run |
+| R10 | lifecycle | the refresh is running while the band polls (every 10 s) | the band does not wait for it |
+| R11 | data | no prompt is typed | only the terminal's cursor-position question is answered; no quota used |
+| R12 | lifecycle | agy starts child processes | the whole process group is killed |
+
+Added after the blind review (sentinel, 21 Dec):
+
+| # | Category | Case | Expected |
+|---|---|---|---|
+| R13 | lifecycle | the helper is stopped mid-run (TERM, HUP, INT, error) | it still kills agy; the caller's timeout (90 s) is well above the helper's 45 s |
+| R14 | lifecycle | agy starts children in a new session | every descendant of this run is killed; nothing is killed by name |
+| R15 | concurrency | a run fails and another session asks right after | kernel `flock` plus a last-try time written before agy starts; if it cannot be written, nothing starts |
+| R16 | time | signed out for days | wait doubles after each failure, up to 6 hours; no keystroke is ever sent |
+| R17 | data | first status line has no quota, or an early cached one | saves without quota are ignored; 5 s more after the first save |
+| R18 | setup | agy tries to update itself | `AGY_CLI_DISABLE_AUTO_UPDATE=true` |
+
+Tests: `python3 hooks/gemini_refresh_test.py` (fake agy). R3 is checked on the real status line script, which lives outside this repo (`~/.claude/ai-usage/agy-statusline.sh`, backup `.bak-1221`). R10 is by reading: the call in `readAi` is not awaited.
