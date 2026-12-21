@@ -101,3 +101,7 @@ test('C20 a switched login replaces the old numbers only on a fresh answer', () 
   expect(mergeAccount(stored, 'main', [lim(5, 48)], NOW).week?.percentUsed).toBe(80)
   expect(mergeAccount(stored, 'main', [lim(5, 48)], NOW, true).week?.percentUsed).toBe(5)
 })
+
+test('a new session with no numbers yet does not fail beside other accounts', () => {
+  expect(Object.values(mineNow([], 'main', [], NOW)).filter(Boolean)).toEqual([])
+})

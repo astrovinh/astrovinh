@@ -328,7 +328,7 @@ export const register: Register = on => {
       // Worked out as it is drawn, so this window's live numbers are never behind.
       const files = (await read($, accounts)) ?? []
       const best = mineNow(files, myKey, lims, now)
-      Object.assign(input, { week: best.week, day: best.day, accounts: otherAccounts(files, myKey, Object.values(best), now) })
+      Object.assign(input, { week: best.week, day: best.day, accounts: otherAccounts(files, myKey, Object.values(best).filter(Boolean), now) })
       const rings = rows.map(r => {
         const load = [r.cpu, r.memory].filter((n): n is number => n !== null)
         return { name: r.name, load: load.length ? Math.max(...load) : null, off: r.at === null || now - r.at > STALE_MS }
