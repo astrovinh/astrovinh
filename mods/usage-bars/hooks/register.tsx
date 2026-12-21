@@ -58,7 +58,7 @@ async function readAi($: any): Promise<AiUsage> {
     const out = await run($, ['sh', '-c', AI_SH])
     if (out) aiLast = parseAi(out, now)
     // Gemini's number is only saved by agy's own screen: when it is old, open that screen hidden. Not awaited, so the band never waits.
-    void $.process.run(['python3', '-I', `${$.plugin.root}/hooks/gemini-refresh.py`, `${$.plugin.root}/.cache`], { timeoutMs: 90_000 }).catch(() => {})
+    if (aiLast.gemini) void $.process.run(['python3', '-I', `${$.plugin.root}/hooks/gemini-refresh.py`, `${$.plugin.root}/.cache`], { timeoutMs: 90_000 }).catch(() => {})
   }
   return aiLast
 }

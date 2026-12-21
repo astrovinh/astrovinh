@@ -21,6 +21,14 @@ def find_agy():
     return shutil.which("agy", path=os.environ.get("PATH", "") + os.pathsep + dirs)
 
 
+def born(pid):
+    """A process's start time, so a number macOS has since given to something else is never killed."""
+    try:
+        return subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout.strip()
+    except Exception:
+        return ""
+
+
 def descendants(root):
     try:
         out = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=5).stdout
@@ -50,14 +58,20 @@ def run_hidden(agy, cwd, env, reading):
             os.execve(agy, [agy], env)
         finally:
             os._exit(127)
-    seen, saved_at, scanned = set(), None, 0.0
+    seen, saved_at, scanned = {}, None, 0.0  # child pid -> start time
+
+    def scan():
+        for child in descendants(pid):
+            if child not in seen:
+                seen[child] = born(child)
+
     try:
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
         end = time.monotonic() + DEADLINE_S
         while time.monotonic() < end:
             now = time.monotonic()
             if now - scanned >= 0.5:
-                seen |= descendants(pid)
+                scan()
                 scanned = now
             if saved_at is None and mtime(reading) > before:
                 saved_at = now
@@ -73,8 +87,9 @@ def run_hidden(agy, cwd, env, reading):
                 if b"\x1b[6n" in chunk:  # the screen asks where the cursor is; this is the only thing ever sent
                     os.write(fd, b"\x1b[1;1R")
     finally:
-        seen |= descendants(pid)
-        for target, kill in [(pid, os.killpg)] + [(p, os.kill) for p in seen | {pid}]:
+        scan()
+        same = [p for p, at in seen.items() if at and born(p) == at]
+        for target, kill in [(pid, os.killpg), (pid, os.kill)] + [(p, os.kill) for p in same]:
             try:
                 kill(target, signal.SIGKILL)
             except OSError:
