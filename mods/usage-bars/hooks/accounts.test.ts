@@ -66,7 +66,7 @@ test('C2 C5 C6 C12 each account gets its own bar and label part', () => {
 
 test('C10 the longer label pushes later groups along and nothing overlaps', () => {
   const one = desktopLayout(160, false, false, 0)
-  const many = desktopLayout(160, false, false, 0, 90)
+  const many = desktopLayout(160, false, false, 0, false, 90)
   expect(groupHover(many, 'codex')!.left > groupHover(one, 'codex')!.left).toBe(true)
   expect(groupHover(many, 'week')!.width > groupHover(one, 'week')!.width).toBe(true)
 })
@@ -120,4 +120,19 @@ test('C23 a limit reset in the same week shows the lower number, and an idle win
   // a second window on my own key answered since my numbers did
   expect(mineNow([answered], 's-second', [lim(100, 60)], NOW).week?.percentUsed).toBe(6)
   expect(parseAccount(JSON.stringify(answered))?.fresh).toBe(NOW)
+})
+
+test('two Claude logins and two Codex logins draw together without overlapping', () => {
+  const codex = { percentUsed: 30, resetsAt: iso(50), readAt: NOW }
+  const input = { ...base, accounts: [acct('s-second', 90)], ai: { codex, codex2: { ...codex, percentUsed: 60, resetsAt: iso(60) } } }
+  for (let cols = 17; cols <= 300; cols++) {
+    const b = bandSvg(input, cols)
+    if (!b.width) continue
+    const spots = b.usage.map(u => groupHover(b.layout, u.panel)!)
+    for (let i = 1; i < spots.length; i++) expect(spots[i]!.left >= spots[i - 1]!.left + spots[i - 1]!.width - 0.01).toBe(true)
+  }
+  const wide = bandSvg(input, 200)
+  expect(wide.usage.map(u => u.panel)).toEqual(['week', 'codex', 'codex2', 'gemini'])
+  expect(wide.alt).toContain('second 90% used')
+  expect(wide.alt).toContain('Codex (login 2) 60% used')
 })

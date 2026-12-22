@@ -192,7 +192,7 @@ test('J26 and J50 long names, queues and banners from many machines stay inside 
 
 test('J27 and J28 a card from batch 1, with no names, no queue and no output times, draws as before', () => {
   const c = draw([{ name: 'PC', ...base, ops: { slots: { used: 2, cap: 2 }, jobs: [{ kind: 'gate', ageS: 2460, quietS: 700 }] } }])
-  expect(c.source).toContain(`>! gate ${DOT} no CPU 11 min</tspan>`)
+  expect(c.source).toContain(`>! tests ${DOT} no CPU 11 min</tspan>`)
   expect(c.source).not.toContain('waiting')
   expect(parseJobs('').recs).toEqual([])
   expect(buildOps({ machine: 'PC', psOut: GATE(10), slots: null, linux: true, cap: 2, tracker: {}, now: 1 })!.ops.queue).toBe(undefined)

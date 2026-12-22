@@ -24,7 +24,7 @@ The band above the prompt draws on the terminal and desktop surfaces only.
 
 ## Machines
 
-Press **All** to see every machine side by side. Each machine has a status dot (green up, grey off, red unreachable), CPU and memory bars colored by what is using them (Tests / gates, Codex, Build, Claude, Other, with a legend), and its disk as free / size. A tick on the memory bar marks the 35% free floor. Disk is red under 40 GB or 15% free and amber under 60 GB. A drive on the watch list (default MurrorSSD, SSD990, T7) that runs low raises its own alert. A machine silent for two minutes shows in a red banner as unreachable. Under each machine, a few lines say what is running (for example "gate - 41 min"), flag a job with no CPU for 10 minutes or more, and warn about booted simulators, leftover simulator processes and heavy swap. A small chip such as 1/2 shows used test slots. Linux machines report CPU use averaged over each process's lifetime, so their colors lean toward long-running programs. Each machine is set up in its own `machines.local.json` beside the mod. Git ignores that file, so each machine keeps its own copy:
+Press **All** to see every machine side by side. Each machine has a status dot (green up, grey off, red unreachable), CPU and memory bars colored by what is using them (Tests, Codex, Build, Claude, Other, with a legend), and its disk as free / size. A tick on the memory bar marks the 35% free floor. Disk is red under 40 GB or 15% free and amber under 60 GB. A drive on the watch list (default MurrorSSD, SSD990, T7) that runs low raises its own alert. A machine silent for two minutes shows in a red banner as unreachable. Under each machine, a few lines say what is running (for example "gate - 41 min"), flag a job with no CPU for 10 minutes or more, and warn about booted simulators, leftover simulator processes and heavy swap. A small chip such as 1/2 shows used test slots. Linux machines report CPU use averaged over each process's lifetime, so their colors lean toward long-running programs. Each machine is set up in its own `machines.local.json` beside the mod. Git ignores that file, so each machine keeps its own copy:
 
     {
       "name": "21",
@@ -78,7 +78,9 @@ The band shows three groups: Claude's week (starburst), Codex (code box) and Gem
 
 When the window narrows things drop in this order: cost, C M D, ring size, Gemini, Codex, the rings. Claude's week stays.
 
-**Codex.** Every computer reads its own newest Codex rate-limit line from its Codex session files (`~/.codex/sessions`, and other users' folders under `/home`, which is where the PC's lanes run). Only the weekly limit's numbers are read; prompts, folder names and login files are never read or sent. The card carries the numbers, and the freshest reading across the computers is shown. A reading whose window has already renewed counts as no reading until Codex runs again.
+**Codex.** Every computer reads the newest Codex rate-limit line of each login it finds in its Codex session files (`~/.codex/sessions`, and other users' folders under `/home`, which is where the PC's lanes run). Only the weekly limit's numbers and the folder owner's name are read; prompts and login files are never read or sent. A reading whose window has already renewed counts as no reading until Codex runs again.
+
+**Two Codex logins.** Logins are told apart by when their weekly window renews (one login has one renewal time, whichever computer read it). When two logins both have a live reading, the band shows a second Codex group after the first, the pressed line names them (`Codex (login 2, uni) resets in ...`), and the newest reading of each is used. With one login nothing changes; a third is not drawn.
 
 **Gemini (Antigravity).** Antigravity keeps no usage number the mod can read, so the group stays dashed until something writes one small file, `~/.claude/ai-usage/gemini.json`:
 
@@ -87,8 +89,6 @@ When the window narrows things drop in this order: cost, C M D, ring size, Gemin
 ```
 
 The mod reads it (a link is ignored) and shows it like Codex, with the file's age.
-
-If two computers use different Codex accounts, the freshest reading wins, so the number can switch between them.
 
 ## Cleanup
 

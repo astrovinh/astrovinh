@@ -1,5 +1,6 @@
 import { test, expect } from 'claude-code/testing'
 import { bandParts, bandSvg, desktopLayout, detailSvg, groupHover } from './bars'
+import { freshestAi } from './ai'
 
 const sys = { cpu: 18, cores: 8, memory: 71, memoryGb: 32, disk: { percent: 83, freeGb: 170 }, battery: null }
 const DASH = String.fromCharCode(0x2013)
@@ -9,6 +10,7 @@ const ai = {
   codex: { percentUsed: 16, resetsAt: '2026-12-15T11:00:00.000Z', credits: 0, at: NOW - 120_000, from: 'PC' },
   gemini: { percentUsed: 22, resetsAt: '2026-12-18T00:00:00.000Z', at: NOW - 5_000, from: '21' }
 }
+const login2 = { percentUsed: 45, resetsAt: '2026-12-21T00:00:00.000Z', at: NOW - 60_000, from: 'PC', who: 'uni' }
 const rings = [
   { name: '26', load: 22, off: false },
   { name: '21', load: 72, off: false },
@@ -32,9 +34,9 @@ function drawn(source: string): Pos {
 }
 
 test('E1 to E4 at every width from 1 to 300 columns nothing overlaps and everything stays inside the band, with rings or without', () => {
-  for (const machines of [rings, []]) {
+  for (const [machines, second] of [[rings, false], [[], false], [rings, true], [[], true]] as const) {
     for (let columns = 1; columns <= 300; columns++) {
-      const band = bandSvg(input({ machines }), columns)
+      const band = bandSvg(input({ machines: [...machines], ai: second ? { ...ai, codex2: login2 } : ai }), columns)
       if (!band.width) continue
       const l = band.layout
       const d = l.dims
@@ -184,4 +186,58 @@ test('G hover areas: Codex and Gemini each have a spot one group further along, 
   expect(groupHover(desktopLayout(52, true, true, 5), 'gemini')).toBe(null)
   expect(groupHover(desktopLayout(42, true, true, 5), 'codex')).toBe(null)
   expect(groupHover(desktopLayout(42, true, true, 5), 'week')).not.toBe(null)
+})
+
+test('T10 with a second live Codex login it is its own group after the first, named by its login, and it drops before Gemini', () => {
+  const two = { ...ai, codex2: login2, codex: { ...ai.codex, who: 'astro' } }
+  const b = bandSvg(input({ ai: two }), 300)
+  expect(b.layout.panels).toEqual(['week', 'codex', 'codex2', 'gemini'])
+  expect(b.usage.map(u => u.percent)).toEqual([38, 16, 45, 22])
+  expect(b.alt.startsWith('Claude week 38% used, Codex (login 1) 16% used, Codex (login 2) 45% used, Gemini 22% used')).toBe(true)
+  const keys = (bandParts(b, sys).filter(p => p.kind === 'button') as { key: string }[]).map(x => x.key)
+  expect(keys.slice(0, 4)).toEqual(['usage-week', 'usage-codex', 'usage-codex2', 'usage-gemini'])
+  // Both Codex groups carry the Codex mark; one login alone keeps the plain name and three groups.
+  expect(b.source.match(/#b58cf0/g)).toHaveLength(4)
+  const one = bandSvg(input(), 300)
+  expect(one.layout.panels).toEqual(['week', 'codex', 'gemini'])
+  expect(one.alt).toContain('Codex 16% used')
+  expect(one.source.match(/#b58cf0/g)).toHaveLength(2)
+  // A second login whose window has renewed is no group at all.
+  expect(bandSvg(input({ ai: { ...two, codex2: { ...login2, resetsAt: '2026-12-01T00:00:00.000Z' } } }), 300).layout.panels).toEqual(['week', 'codex', 'gemini'])
+  // Narrowing: the second login goes first among the groups, then Gemini, then Codex; Claude week stays.
+  const seen: string[] = []
+  for (let c = 300; c >= 17; c--) {
+    const k = desktopLayout(c, true, true, 5, true).panels.join('+')
+    if (seen[seen.length - 1] !== k) seen.push(k)
+  }
+  expect(seen).toEqual(['week+codex+codex2+gemini', 'week+codex+gemini', 'week+codex', 'week'])
+})
+
+test('T11 T12 the detail line names the login when there are two, and a login that has no reading yet says so', () => {
+  const two = { ...ai, codex2: login2, codex: { ...ai.codex, who: 'astro' } }
+  const d = (which: 'codex' | 'codex2' | 'gemini', a: Record<string, unknown>) => detailSvg({ ...input({ ai: a }), ai: a as typeof ai }, 1, 700, which).alt
+  expect(d('codex2', two)).toBe(`Codex (login 2, uni) resets in 7d 14h ${DOT} read 1 min ago on PC`)
+  expect(d('codex', two)).toBe(`Codex (login 1, astro) resets in 2d 1h ${DOT} 0 credits left ${DOT} read 2 min ago on PC`)
+  // With one login the line is unchanged: no login number, no name.
+  expect(d('codex', { ...ai, codex: { ...ai.codex, who: 'astro' } })).toBe(`Codex resets in 2d 1h ${DOT} 0 credits left ${DOT} read 2 min ago on PC`)
+  expect(d('codex2', ai)).toBe('No Codex (login 2) reading yet')
+})
+
+test('T5b login 1 stays login 1 when its window renews', () => {
+  // astro renews and its next window ends a week later than uni's: with an order by renewal time the two would swap places and numbers.
+  const rows = (astroResets: string) => [{ name: 'PC', at: NOW, ai: { codex: [{ ...login2, who: 'uni' }, { percentUsed: 3, at: NOW, resetsAt: astroResets, who: 'astro' }] } }]
+  const before = freshestAi(rows('2026-12-15T00:00:00.000Z'), NOW)
+  const after = freshestAi(rows('2026-12-29T00:00:00.000Z'), NOW)
+  expect([before.codex!.who, before.codex2!.who]).toEqual(['astro', 'uni'])
+  expect([after.codex!.who, after.codex2!.who]).toEqual(['astro', 'uni'])
+})
+
+test('T13 the hover spot of the second login sits between the first and Gemini, and exists only while it is drawn', () => {
+  const wide = desktopLayout(200, true, true, 5, true)
+  const a = groupHover(wide, 'codex')!
+  const b = groupHover(wide, 'codex2')!
+  const c = groupHover(wide, 'gemini')!
+  expect(b.left).toBeGreaterThan(a.left + a.width)
+  expect(c.left).toBeGreaterThan(b.left + b.width)
+  expect(groupHover(desktopLayout(200, true, true, 5, false), 'codex2')).toBe(null)
 })

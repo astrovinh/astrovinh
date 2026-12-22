@@ -19,8 +19,11 @@ export type Job = { kind: JobKind; ageS: number; quietS: number; name?: string; 
 /** What a machine is running: jobs (with how long each has done nothing), test slots, simulators and swap. */
 export type Ops = { jobs?: Job[]; queue?: string[]; idleWaitS?: number; slots?: { used: number; cap: number }; sims?: { booted: number; orphans: number }; swapGb?: number }
 /** One tool's limit as last read: the used share of its week, when it renews, credits if known, and when it was read (ms). `from` names the machine that read it. */
-export type AiReading = { percentUsed: number; resetsAt?: string; credits?: number; at: number; from?: string }
-export type AiUsage = { codex?: AiReading; gemini?: AiReading }
+export type AiReading = { percentUsed: number; resetsAt?: string; credits?: number; at: number; from?: string; who?: string }
+/** What one machine's card carries: each Codex login it found (up to three) and its Gemini file. */
+export type AiUsage = { codex?: AiReading[]; gemini?: AiReading }
+/** What the band draws: the newest live reading of each Codex login (told apart by when its window renews), then Gemini. */
+export type BandAi = { codex?: AiReading; codex2?: AiReading; gemini?: AiReading }
 export type MachineRow = { name: string; ops?: Ops; ai?: AiUsage; drives?: Drive[]; cpu: number | null; memory: number | null; disk: number | null; at: number | null; diskFreeGb?: number | null; top?: LoadTop | null }
 
 export type Segment = { name: string; tokens: number; kind: 'used' | 'free' | 'buffer' | 'deferred' }
@@ -49,7 +52,7 @@ declare module 'claude-code' {
       system: System | null
       panel: 'cpu' | 'mem' | 'disk' | null
       weekOpen: boolean
-      aiOpen: 'codex' | 'gemini' | null
+      aiOpen: 'codex' | 'codex2' | 'gemini' | null
       machines: MachineRow[]
       machinesOpen: boolean
       cleanupView: View

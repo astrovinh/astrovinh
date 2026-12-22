@@ -198,10 +198,12 @@ export function bandScale(_columns: number | undefined): number {
   return BAND_SCALE
 }
 
-/** The three usage groups, left to right; Claude's week stays last when the band narrows. */
-export type UsagePanel = 'week' | 'codex' | 'gemini'
+/** The usage groups, left to right (a second Codex login only when one is live); Claude's week stays last when the band narrows. */
+export type UsagePanel = 'week' | 'codex' | 'codex2' | 'gemini'
 const USAGE_PANELS: UsagePanel[] = ['week', 'codex', 'gemini']
-const USAGE_NAME: Record<UsagePanel, string> = { week: 'Claude week', codex: 'Codex', gemini: 'Gemini' }
+const USAGE_PANELS_2: UsagePanel[] = ['week', 'codex', 'codex2', 'gemini']
+/** The name a group goes by: with two Codex logins live they are told apart as login 1 and login 2. */
+const usageName = (kind: UsagePanel, second: boolean): string => (kind === 'week' ? 'Claude week' : kind === 'gemini' ? 'Gemini' : kind === 'codex2' ? 'Codex (login 2)' : second ? 'Codex (login 1)' : 'Codex')
 
 type DesktopLayout = {
   panels: UsagePanel[]
@@ -223,23 +225,24 @@ type DesktopLayout = {
 
 /**
  * One line at any width: Claude week, Codex and Gemini, then the machine rings, then the C M D pills. The bar
- * shrinks first, then dollars go, then the C M D pills, then the rings squeeze into the compact size, then Gemini
- * and Codex go, then the rings; Claude's week and its percentage stay to the last (below about 18 columns nothing fits). The band then
+ * shrinks first, then dollars go, then the C M D pills, then the rings squeeze into the compact size, then a second
+ * Codex login, Gemini and Codex go, then the rings; Claude's week and its percentage stay to the last (below about 18 columns nothing fits). The band then
  * widens to the session (up to MODULE_MAX_PX), the pills at the right edge and the machine rings
  * centred in the room before them.
  */
-export function desktopLayout(columns: number | undefined, spend = true, system = true, machines = 0, labelPx = 0): DesktopLayout {
+export function desktopLayout(columns: number | undefined, spend = true, system = true, machines = 0, second = false, labelPx = 0): DesktopLayout {
   const scale = bandScale(columns)
   const available = columns === undefined ? Infinity : columns * 7 - 16
-  const all = USAGE_PANELS
+  const base = USAGE_PANELS
+  const all = second ? USAGE_PANELS_2 : base
   const c = (panels: UsagePanel[], spend: boolean, system: boolean, machines: number, d: Dims) => ({ panels, spend, machines, system, d })
-  // Cost goes first, then the C M D pills, then the rings shrink, then Gemini, then Codex, then the rings; Claude's week stays.
+  // Cost goes first, then the C M D pills, then the rings shrink, then a second Codex login, then Gemini, then Codex, then the rings; Claude's week stays.
   const candidates = [
     c(all, spend, system, machines, FULL),
     c(all, false, system, machines, FULL),
     c(all, false, false, machines, FULL),
-    ...(machines ? [c(all, false, false, machines, COMPACT), c(all.slice(0, 2), false, false, machines, COMPACT), c(all.slice(0, 1), false, false, machines, COMPACT)] : [c(all.slice(0, 2), false, false, 0, FULL)]),
-    c(all.slice(0, 1), false, false, 0, FULL)
+    ...(machines ? [c(all, false, false, machines, COMPACT), ...(second ? [c(base, false, false, machines, COMPACT)] : []), c(base.slice(0, 2), false, false, machines, COMPACT), c(base.slice(0, 1), false, false, machines, COMPACT)] : [...(second ? [c(base, false, false, 0, FULL)] : []), c(base.slice(0, 2), false, false, 0, FULL)]),
+    c(base.slice(0, 1), false, false, 0, FULL)
   ]
   for (const c of candidates) {
     const n = c.panels.length
@@ -280,7 +283,7 @@ function icon(kind: UsagePanel): string {
     }).join('')
     return `<g transform="translate(0 1)">${spokes}</g>`
   }
-  if (kind === 'codex') {
+  if (kind === 'codex' || kind === 'codex2') {
     return '<g transform="translate(0 1)"><rect x="0.8" y="0.8" width="10.4" height="10.4" rx="3" fill="none" stroke="#b58cf0" stroke-width="1.6"/><path d="M4.2 4 L2.6 6 L4.2 8 M7.8 4 L9.4 6 L7.8 8" fill="none" stroke="#b58cf0" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></g>'
   }
   return '<g transform="translate(0 1)"><path d="M6 0 C6.6 4 8 5.4 12 6 C8 6.6 6.6 8 6 12 C5.4 8 4 6.6 0 6 C4 5.4 5.4 4 6 0 Z" fill="#8ab4f8"/></g>'
@@ -323,7 +326,7 @@ function usageGroup(i: number, kind: UsagePanel, pct: number | null, barW: numbe
   return `<g transform="translate(${x} 0)">${pct === null ? `<g opacity="0.55">${icon(kind)}</g>` : icon(kind)}${bar}${dash}</g>`
 }
 
-import type { AiUsage, MachineRow, Spend, System } from '../types'
+import type { BandAi, MachineRow, Spend, System } from '../types'
 import { accountName, type Account } from './accounts'
 import { liveAi } from './ai'
 export type { MachineRow }
@@ -335,7 +338,7 @@ import type { Kind, Shares } from './load'
 /** One ring per machine: how busy it is now, or off when its last reading is too old. */
 export type MachineRing = { name: string; load: number | null; off: boolean }
 
-type BandInput = { day?: Reading; week?: Reading; segments: Seg[]; contextPercent: number | null; spend: Spend | null; system: System | null; now: number; machines?: MachineRing[]; ai?: AiUsage; accounts?: Account[] }
+type BandInput = { day?: Reading; week?: Reading; segments: Seg[]; contextPercent: number | null; spend: Spend | null; system: System | null; now: number; machines?: MachineRing[]; ai?: BandAi; accounts?: Account[] }
 
 /** Dollars cut short, never rounded up: $0.42, $3.4, $12, $1.2k, $12k. */
 export function usd(n: number): string {
@@ -352,14 +355,15 @@ export function bandSvg(a: BandInput, columns?: number): { source: string; alt: 
   const machines = a.machines ?? []
   const pcts = accountPcts(a)
   const label = pcts.length > 1 ? pctLabel(pcts) : ''
-  const many = label ? desktopLayout(columns, a.spend !== null, a.system !== null, machines.length, textWidth(label) * 1.1) : null
+  const second = !!liveAi(a.ai?.codex2, a.now)
+  const many = label ? desktopLayout(columns, a.spend !== null, a.system !== null, machines.length, second, textWidth(label) * 1.1) : null
   // Where the long label cannot fit at all, today's single row is drawn.
   const stacked = !!many?.width && many.panels[0] === 'week'
-  const layout = stacked ? many! : desktopLayout(columns, a.spend !== null, a.system !== null, machines.length)
+  const layout = stacked ? many! : desktopLayout(columns, a.spend !== null, a.system !== null, machines.length, second)
 
   const usage = layout.panels.map(panel => ({ panel, percent: panel === 'week' ? a.week?.percentUsed ?? null : liveAi(a.ai?.[panel], a.now)?.percentUsed ?? null }))
   const alt =
-    usage.map(u => `${USAGE_NAME[u.panel]} ${u.percent === null ? 'no reading yet' : `${Math.round(u.percent)}% used`}`).join(', ') +
+    usage.map(u => `${usageName(u.panel, second)} ${u.percent === null ? 'no reading yet' : `${Math.round(u.percent)}% used`}`).join(', ') +
     (stacked ? (a.accounts ?? []).map((o, i) => `, ${accountName(o.key)} ${pcts[i + 1] === null ? 'no reading yet' : `${Math.round(pcts[i + 1]!)}% used`}`).join('') : '') +
     (a.spend === null ? '' : `, This week ${usd(a.spend.week)}`) +
     (layout.machines ? machines.map(m => `, ${m.name} ${m.off || m.load === null ? 'off' : `${Math.round(m.load)}%`}`).join('') : '') +
@@ -690,8 +694,8 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
       if ((r.ops?.swapGb ?? 0) > 1) items.push({ text: `swap ${r.ops!.swapGb!.toFixed(1)} GB`, color: FAINT })
       const sims = r.ops?.sims
       const working = jobs.some(j => j.kind === 'build' || j.kind === 'test' || j.kind === 'gate' || j.kind === 'lane')
-      if (sims && sims.booted > 0 && !working) items.push({ text: `! ${sims.booted} sim${sims.booted > 1 ? 's' : ''} booted`, color: AMBER })
-      if (sims && sims.orphans > 0) items.push({ text: `! ${sims.orphans} orphan sim process${sims.orphans > 1 ? 'es' : ''}`, color: AMBER })
+      if (sims && sims.booted > 0 && !working) items.push({ text: `! ${sims.booted} simulator${sims.booted > 1 ? 's' : ''} booted`, color: AMBER })
+      if (sims && sims.orphans > 0) items.push({ text: `! ${sims.orphans} leftover simulator process${sims.orphans > 1 ? 'es' : ''}`, color: AMBER })
       for (const d of r.drives ?? []) if (watched(d.name) && diskLevel(d.freeGb, d.totalGb) === 'low') items.push({ text: `! ${d.name} low, ${freeText(d.freeGb)}`, color: RED })
       used += flow(items, indent, y + used + 4, room) * 13
       used += items.length ? 4 : 0
@@ -743,7 +747,7 @@ export function machinesSvg(rows: MachineRow[], now: number, scale: number, maxW
     const slots = r.ops?.slots ? `, test slots ${r.ops.slots.used} of ${r.ops.slots.cap} in use` : ''
     const memLow = r.memory !== null && 100 - r.memory < MEM_FLOOR_FREE ? `, memory low, ${Math.round(100 - r.memory)}% free` : ''
     const swap = (r.ops?.swapGb ?? 0) > 1 ? `, swap ${r.ops!.swapGb!.toFixed(1)} GB in use` : ''
-    const sims = r.ops?.sims && (r.ops.sims.booted > 0 || r.ops.sims.orphans > 0) ? `, ${r.ops.sims.booted} simulators booted, ${r.ops.sims.orphans} leftover sim processes` : ''
+    const sims = r.ops?.sims && (r.ops.sims.booted > 0 || r.ops.sims.orphans > 0) ? `, ${r.ops.sims.booted} simulators booted, ${r.ops.sims.orphans} leftover simulator processes` : ''
     return `${r.name} CPU ${p(r.cpu)}${who(r.cpu, r.top?.cpu)}, memory ${p(r.memory)}${who(r.memory, r.top?.mem)}, disk ${disk}${memLow}${swap}${sims}${slots}${waiting}${jobs.length ? `, running ${jobs.join(' and ')}` : ''}`
   }).join('; ') || 'No machines yet'
   return { source: svgOpen(width, height, scale, 12) + parts.join('') + '</svg>', alt, width: maxWidth, height: height * scale }
@@ -827,10 +831,12 @@ function card(lines: CardLine[], scale: number, maxWidth: number, reserve = 0): 
 const readAgo = (ms: number) => (ago(Math.max(0, ms)) === 'now' ? 'just now' : ago(Math.max(0, ms)))
 
 /** One plain line for Codex or Gemini: when it renews, credits if known, and how old the reading is and where it came from. */
-function aiDetail(kind: 'codex' | 'gemini', a: BandInput): string {
-  const name = USAGE_NAME[kind]
+function aiDetail(kind: 'codex' | 'codex2' | 'gemini', a: BandInput): string {
+  const second = !!liveAi(a.ai?.codex2, a.now)
   const r = liveAi(a.ai?.[kind], a.now)
-  if (!r) return `No ${name} reading yet`
+  const named = usageName(kind, second)
+  const name = r?.who && kind !== 'gemini' && second ? named.replace(')', `, ${r.who})`) : named
+  if (!r) return `No ${named} reading yet`
   const parts = [
     ...(r.resetsAt ? [`${name} resets in ${untilReset(r.resetsAt, a.now)}`] : [name]),
     ...(r.credits === undefined ? [] : [`${+r.credits.toFixed(2)} credits left`]),
