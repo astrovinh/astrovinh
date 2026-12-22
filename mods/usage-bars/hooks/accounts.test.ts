@@ -105,3 +105,19 @@ test('C20 a switched login replaces the old numbers only on a fresh answer', () 
 test('a new session with no numbers yet does not fail beside other accounts', () => {
   expect(Object.values(mineNow([], 'main', [], NOW)).filter(Boolean)).toEqual([])
 })
+
+test('C23 a limit reset in the same week shows the lower number, and an idle window cannot bring the old one back', () => {
+  const stored = acct('s-second', 100, { week: lim(100, 60), fresh: NOW - 3_600_000 })
+  // this window's numbers just changed: that is what the login says now, even though it is lower
+  const answered = mergeAccount(stored, 's-second', [lim(6, 60)], NOW, true)
+  expect([answered.week?.percentUsed, answered.fresh]).toEqual([6, NOW])
+  // an idle window still holding 100 from before the reset
+  expect(mergeAccount(answered, 's-second', [lim(100, 60)], NOW + 10_000, false, NOW - 7_200_000).week?.percentUsed).toBe(6)
+  // the same login under another key, on screen and in the list
+  const other = acct('c-second', 100, { week: lim(100, 60), fresh: NOW - 3_600_000 })
+  expect(mineNow([other, answered], 's-second', [lim(6, 60)], NOW).week?.percentUsed).toBe(6)
+  expect(otherAccounts([other, answered], 'main', [lim(46, 50)], NOW).map(a => a.week?.percentUsed)).toEqual([6])
+  // a second window on my own key answered since my numbers did
+  expect(mineNow([answered], 's-second', [lim(100, 60)], NOW).week?.percentUsed).toBe(6)
+  expect(parseAccount(JSON.stringify(answered))?.fresh).toBe(NOW)
+})

@@ -94,6 +94,8 @@ async function localOps($: any, psOut: string, slotsOut: string, swap: string, j
 }
 
 let myKey = ''
+/** When this window's own numbers last changed, which is when Claude last answered it. */
+let answeredAt = 0
 let lastLimits: string | null = null
 /** Writes this login's limits and reads the other open ones. */
 async function shareAccounts($: any) {
@@ -108,7 +110,9 @@ async function shareAccounts($: any) {
   const folder = `${$.plugin.root}/.accounts`
   const mineLimits = await read($, limits)
   const path = `${folder}/${myKey}.json`
-  const mine = mergeAccount(parseAccount(await $.fs.read(path).catch(() => undefined)), myKey, mineLimits, now, lastLimits !== null && lastLimits !== JSON.stringify(mineLimits))
+  const answered = lastLimits !== null && lastLimits !== JSON.stringify(mineLimits)
+  if (answered) answeredAt = now
+  const mine = mergeAccount(parseAccount(await $.fs.read(path).catch(() => undefined)), myKey, mineLimits, now, answered, answeredAt)
   lastLimits = JSON.stringify(mineLimits)
   await $.fs.write(path, JSON.stringify(mine))
   const files: Account[] = []
@@ -335,7 +339,7 @@ export const register: Register = on => {
       const input = { day, week, segments: segs, contextPercent: pct, spend: spent, system: sys, now, ai: freshestAi(rows) }
       // Worked out as it is drawn, so this window's live numbers are never behind.
       const files = (await read($, accounts)) ?? []
-      const best = mineNow(files, myKey, lims, now)
+      const best = mineNow(files, myKey, lims, now, answeredAt)
       Object.assign(input, { week: best.week, day: best.day, accounts: otherAccounts(files, myKey, Object.values(best).filter(Boolean), now) })
       const rings = rows.map(r => {
         const load = [r.cpu, r.memory].filter((n): n is number => n !== null)

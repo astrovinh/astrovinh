@@ -2,7 +2,8 @@
 // variables that pick a login; no login file is read.
 import type { Limit } from '../types'
 
-export type Account = { key: string; seen: number; at: number; week?: Limit; day?: Limit }
+/** `fresh`: when Claude last answered with these numbers; absent means not known. */
+export type Account = { key: string; seen: number; at: number; fresh?: number; week?: Limit; day?: Limit }
 
 /** A session that has not written for this long is closed. */
 export const OPEN_MS = 90_000
@@ -35,32 +36,39 @@ export function parseAccount(text: unknown): Account | null {
   if (!o || typeof o.key !== 'string' || !/^[A-Za-z0-9_-]{1,26}$/.test(o.key) || !Number.isFinite(o.seen) || !Number.isFinite(o.at)) return null
   const week = limit(o.week)
   const day = limit(o.day)
-  return { key: o.key, seen: o.seen, at: o.at, ...(week ? { week } : {}), ...(day ? { day } : {}) }
+  return { key: o.key, seen: o.seen, at: o.at, ...(Number.isFinite(o.fresh) ? { fresh: o.fresh as number } : {}), ...(week ? { week } : {}), ...(day ? { day } : {}) }
 }
 
 const resetMs = (l: Limit | undefined) => (l?.resetsAt ? Date.parse(l.resetsAt) : NaN)
 
-/** Within one window usage only grows, so the higher number is the newer one; a later window beats an earlier one. */
-function newer(mine: Limit | undefined, stored: Limit | undefined): boolean {
+/**
+ * A later window beats an earlier one. Within one window the more recently answered number wins, lower too (a limit can be
+ * reset); when neither is more recent, the higher one, since usage otherwise only grows.
+ */
+function newer(mine: Limit | undefined, stored: Limit | undefined, mineFresh = 0, storedFresh = 0): boolean {
   if (!mine) return false
   if (!stored) return true
   const a = resetMs(mine)
   const b = resetMs(stored)
   if (Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) > SAME_MS) return a > b
+  if (mineFresh !== storedFresh) return mineFresh > storedFresh
   return mine.percentUsed > stored.percentUsed
 }
 
 /** `answered`: this session's numbers changed since it last looked, so they are what this login says now. */
-export function mergeAccount(prev: Account | null, key: string, limits: Limit[], now: number, answered = false): Account {
+export function mergeAccount(prev: Account | null, key: string, limits: Limit[], now: number, answered = false, myFresh = 0): Account {
   const mine = { week: limits.find(l => l.kind === 'seven_day'), day: limits.find(l => l.kind === 'five_hour') }
+  const fresh = answered ? now : myFresh
+  const was = prev?.fresh ?? 0
   // One login has one running weekly reset: a different one means the login under this key was switched.
   const a = resetMs(mine.week)
   const b = resetMs(prev?.week)
   const switched = answered && a > now && b > now && Math.abs(a - b) > SAME_MS
-  const week = switched || newer(mine.week, prev?.week) ? mine.week : prev?.week
-  const day = switched ? mine.day : newer(mine.day, prev?.day) ? mine.day : prev?.day
+  const week = switched || newer(mine.week, prev?.week, fresh, was) ? mine.week : prev?.week
+  const day = switched ? mine.day : newer(mine.day, prev?.day, fresh, was) ? mine.day : prev?.day
   const changed = week !== prev?.week || day !== prev?.day
-  return { key, seen: now, at: changed || !prev ? now : prev.at, ...(week ? { week } : {}), ...(day ? { day } : {}) }
+  const latest = Math.max(fresh, was)
+  return { key, seen: now, at: changed || !prev ? now : prev.at, ...(latest ? { fresh: latest } : {}), ...(week ? { week } : {}), ...(day ? { day } : {}) }
 }
 
 /** The same login: the same weekly reset, and the same 5-hour reset when both still have one running. */
@@ -76,19 +84,26 @@ function sameLogin(a: { week?: Limit; day?: Limit }, b: { week?: Limit; day?: Li
  * This window's numbers when other sessions are open: its live reading, unless that is missing or past its reset, or
  * the same login has a newer one elsewhere. With no other session open the live reading is left as it is.
  */
-export function mineNow(files: Account[], mineKey: string, live: Limit[], now: number): { week?: Limit; day?: Limit } {
+export function mineNow(files: Account[], mineKey: string, live: Limit[], now: number, myFresh = 0): { week?: Limit; day?: Limit } {
   const running = (l: Limit | undefined) => (l && !(resetMs(l) <= now) ? l : undefined)
   const asIs = { week: live.find(l => l.kind === 'seven_day'), day: live.find(l => l.kind === 'five_hour') }
   const open = files.filter(f => now - f.seen <= OPEN_MS)
-  if (!open.some(f => f.key !== mineKey)) return asIs
+  const own = open.find(f => f.key === mineKey)
+  // Another window on my key may have heard from Claude since this one did.
+  const behind = (own?.fresh ?? 0) > myFresh
+  if (!behind && !open.some(f => f.key !== mineKey)) return asIs
   let week = running(asIs.week)
   let day = running(asIs.day)
   const take = (f: Account) => {
-    if (newer(running(f.week), week)) week = f.week
-    if (newer(running(f.day), day)) day = f.day
+    const theirs = f.fresh ?? 0
+    const w = newer(running(f.week), week, theirs, weekFresh)
+    const d = newer(running(f.day), day, theirs, dayFresh)
+    if (w) [week, weekFresh] = [f.week, theirs]
+    if (d) [day, dayFresh] = [f.day, theirs]
   }
-  const own = open.find(f => f.key === mineKey)
-  if (!week && own) take(own)
+  let weekFresh = myFresh
+  let dayFresh = myFresh
+  if (own && (behind || !week)) take(own)
   for (const f of open) if (f.key !== mineKey && week && sameLogin(f, { week, day }, now)) take(f)
   return { ...(week ? { week } : {}), ...(day ? { day } : {}) }
 }
@@ -101,7 +116,7 @@ export function otherAccounts(files: Account[], mineKey: string, mineLimits: Lim
     if (sameLogin(f, mine, now)) continue
     const i = out.findIndex(o => sameLogin(o, f, now))
     if (i < 0) out.push(f)
-    else if (f.at > out[i]!.at) out[i] = { ...f, key: out[i]!.key }
+    else if ((f.fresh ?? 0) - (out[i]!.fresh ?? 0) > 0 || ((f.fresh ?? 0) === (out[i]!.fresh ?? 0) && f.at > out[i]!.at)) out[i] = { ...f, key: out[i]!.key }
   }
   return out.slice(0, 3)
 }

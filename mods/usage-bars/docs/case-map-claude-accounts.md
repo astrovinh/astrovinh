@@ -35,4 +35,5 @@ Added after the blind review (sentinel, 21 Dec):
 | C20 | lifecycle | `/login` to another account in one window | its first fresh answer replaces the old numbers |
 | C21 | time | my live reading is past its reset while others are open | the old percent is not shown |
 | C22 | time | All view: the desktop sends the move back to the top right after a scroll (under 60 ms) | that move is refused; a later or partial move up passes |
+| C23 | time | a limit is reset inside the same week | the more recently answered number wins, lower too; an idle window’s old number does not come back |
 | C18 | data | order | mine first, then by key; label, bars and lines use the same order |
