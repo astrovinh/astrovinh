@@ -34,4 +34,5 @@ Added after the blind review (sentinel, 21 Dec):
 | C19 | authority | my login has a higher number in another open window | that number is mine (C4 wins over C15) |
 | C20 | lifecycle | `/login` to another account in one window | its first fresh answer replaces the old numbers |
 | C21 | time | my live reading is past its reset while others are open | the old percent is not shown |
+| C22 | time | All view: the desktop sends the move back to the top right after a scroll (under 60 ms) | that move is refused; a later or partial move up passes |
 | C18 | data | order | mine first, then by key; label, bars and lines use the same order |

@@ -5,6 +5,7 @@ import type { Limit, Segment, Spend, System } from '../types'
 import { bandInset, bandParts, bandSvg, contextCells, detailSvg, drawer, groupHover, limitCells, machinesSvg, terminalLayout, usd, weekHover } from './bars'
 import type { Cell, Panel, UsagePanel } from './bars'
 import { AI_SH, freshestAi, parseAi } from './ai'
+import { isSnapBack, type Moved } from './scroll'
 import { accountKey, mergeAccount, mineNow, otherAccounts, parseAccount, type Account } from './accounts'
 import { parseLedger, record, totals } from './ledger'
 import type { Ledger } from './ledger'
@@ -301,7 +302,14 @@ export const register: Register = on => {
 
   // The band's window over a tall All view is moved by the engine's wheel. With no hook here the window snapped back to the top
   // on the desktop (the All view could not be scrolled down); answering the move and passing it on keeps it where the wheel put it.
-  on('ui.scroll', { component: 'AbovePrompt' }, (_$, e, next) => next(e))
+  // The desktop can also send the opposite move about 10 ms later, back to the top; that one is refused.
+  let moved: Moved | null = null
+  on('ui.scroll', { component: 'AbovePrompt' }, async ($, e: any, next) => {
+    const at = await $.clock.now()
+    if (isSnapBack(moved, e, at)) return { deny: 'the app moved the band back to the top by itself' }
+    moved = { at, offset: e.offset }
+    return next(e)
+  })
 
   on('session.measure', async ($, e, next) => {
     await refresh($).catch(() => {})
