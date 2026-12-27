@@ -236,3 +236,20 @@ test('C3 K2 M1 M2 M3 M11 M13 the reader touches only session files and the Gemin
   expect(REMOTE).toContain(' fi; echo @ai; ')
   expect(AI_SH).not.toMatch(/(^|\n)@/)
 })
+
+const HOUR = 3_600_000
+
+test('T10 one login read a second apart on two users is one bar, not two', () => {
+  const f = freshestAi([{ name: 'PC', at: NOW, ai: { codex: [rd(36, NOW - 1000, '2026-12-21T00:00:00.000Z', 'astro'), rd(35, NOW - 60_000, '2026-12-21T00:00:01.000Z', 'uni')] } }], NOW)
+  expect(f.codex).toMatchObject({ percentUsed: 36 })
+  expect(f.codex2).toBe(undefined)
+})
+
+test('T11 a computer still holding the reset time from before Codex moved it is not a second login', () => {
+  const f = freshestAi([
+    { name: 'PC', at: NOW, ai: { codex: [rd(36, NOW - 60_000, LATER, 'astro')] } },
+    { name: '21', at: NOW, ai: { codex: [rd(3, NOW - 14 * HOUR, '2026-12-20T03:00:00.000Z', 'vinhtran')] } }
+  ], NOW)
+  expect(f.codex).toMatchObject({ percentUsed: 36, from: 'PC' })
+  expect(f.codex2).toBe(undefined)
+})

@@ -139,10 +139,13 @@ export function cleanAi(raw: unknown): AiUsage | undefined {
   return codex.length || gemini ? { ...(codex.length ? { codex } : {}), ...(gemini ? { gemini } : {}) } : undefined
 }
 
+const SAME_RENEWAL_MS = 10 * 60_000
+const LOGIN_ACTIVE_MS = 2 * 3_600_000
+
 /**
  * What the band draws. Gemini: the newest reading across the machines. Codex: every live reading from every machine,
  * grouped by when its window renews (one login has one renewal time, whichever machine read it), the newest reading of
- * each group kept, the groups ordered by the owner's name (renewal time where there is none) and the first two drawn. A reading cannot be newer than the
+ * each group kept, the groups ordered by the owner's name (renewal time where there is none) and the first two drawn (a login not read for two hours is left out unless it is the newest). A reading cannot be newer than the
  * card that carried it, ties go to the earlier row, and a reading whose window has renewed is no reading.
  */
 export function freshestAi(rows: { name: string; at: number | null; ai?: AiUsage }[], now: number): BandAi {
@@ -155,14 +158,20 @@ export function freshestAi(rows: { name: string; at: number | null; ai?: AiUsage
     if (g && (!gem || cap(g) > gem.at)) gem = { ...g, at: cap(g), from: row.name.slice(0, 12) }
     for (const c of row.ai?.codex ?? []) {
       if (!liveAi(c, now)) continue
-      const key = c.resetsAt ?? 'none'
+      // The same renewal time can read a second apart from one call to the next.
+      const near = [...logins.keys()].find(k => Math.abs(Date.parse(k) - Date.parse(c.resetsAt ?? '')) <= SAME_RENEWAL_MS)
+      const key = near ?? c.resetsAt ?? 'none'
       const cur = logins.get(key)
       if (!cur || cap(c) > cur.at) logins.set(key, { ...c, at: cap(c), from: row.name.slice(0, 12) })
     }
   }
   // Login 1 and login 2 must stay put (the marks are the same), so they are ordered by the folder owner's name, and by renewal time only where there is no name.
   const renews = (k: string) => (k === 'none' ? Infinity : Date.parse(k))
-  const ordered = [...logins.entries()].sort((x, y) => (x[1].who ?? '\uffff').localeCompare(y[1].who ?? '\uffff') || renews(x[0]) - renews(y[0])).map(e => e[1])
+  // Only logins in use are drawn. When Codex moves a weekly reset, a computer that has not asked since still holds the
+  // old time and would look like a second login.
+  const newest = Math.max(...[...logins.values()].map(r => r.at))
+  const inUse = [...logins.entries()].filter(([, r]) => now - r.at <= LOGIN_ACTIVE_MS || r.at === newest)
+  const ordered = inUse.sort((x, y) => (x[1].who ?? '\uffff').localeCompare(y[1].who ?? '\uffff') || renews(x[0]) - renews(y[0])).map(e => e[1])
   if (ordered[0]) out.codex = ordered[0]
   if (ordered[1]) out.codex2 = ordered[1]
   if (gem) out.gemini = gem
